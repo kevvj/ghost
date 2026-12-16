@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { COLORS, Layer, LayerKind, newLayer, SHAPES } from '../layers';
+import Svg, { Path } from 'react-native-svg';
+import { COLORS, isFilled, Layer, LayerKind, newLayer, SHAPE_GROUPS, shapePath, STROKE_ONLY, WEIGHTS } from '../layers';
 import { C } from '../theme';
 import { Btn, Chip, Chips } from './ui';
 
@@ -17,10 +18,11 @@ export default function LayerPanel(p: Props) {
   const sel = p.layers.find((l) => l.id === p.selected) ?? null;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [group, setGroup] = useState(0);
 
   const update = (l: Layer) => p.onLayers(p.layers.map((x) => (x.id === l.id ? l : x)));
-  const add = (kind: LayerKind) => {
-    const l = newLayer(kind, p.frameH);
+  const add = (kind: LayerKind, fill = false) => {
+    const l = newLayer(kind, p.frameH, fill);
     p.onLayers([...p.layers, l]);
     p.onSelect(l.id);
     if (kind === 'text') openText(l);
@@ -42,10 +44,17 @@ export default function LayerPanel(p: Props) {
     <View style={{ gap: 10 }}>
       <Chips>
         <Chip label="+ Texto" onPress={() => add('text')} />
-        {SHAPES.map((s) => (
-          <Chip key={s.kind} label={`+ ${s.label}`} onPress={() => add(s.kind)} />
+        {SHAPE_GROUPS.map((g, i) => (
+          <Chip key={g.label} label={g.label} active={i === group} onPress={() => setGroup(i)} />
         ))}
       </Chips>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+        {SHAPE_GROUPS[group].items.map((it) => (
+          <Pressable key={it.kind + it.fill} onPress={() => add(it.kind, it.fill)} style={({ pressed }) => [st.tile, pressed && { opacity: 0.6 }]}>
+            <ShapeIcon kind={it.kind} fill={it.fill} />
+          </Pressable>
+        ))}
+      </ScrollView>
 
       {sel ? (
         <>
@@ -58,12 +67,14 @@ export default function LayerPanel(p: Props) {
             </View>
           ) : (
             <Chips>
-              {sel.kind !== 'line' && (
+              {!STROKE_ONLY.includes(sel.kind) && (
                 <>
                   <Chip label="Relleno" active={sel.fill} onPress={() => update({ ...sel, fill: true })} />
-                  <Chip label="Borde" active={!sel.fill} onPress={() => update({ ...sel, fill: false })} />
+                  <Chip label="Contorno" active={!sel.fill} onPress={() => update({ ...sel, fill: false })} />
                 </>
               )}
+              {!isFilled(sel) &&
+                WEIGHTS.map((w) => <Chip key={w.v} label={w.label} active={(sel.sw ?? 12) === w.v} onPress={() => update({ ...sel, sw: w.v })} />)}
               <Chip label="Duplicar" onPress={() => { const c = { ...sel, id: sel.id + 'c' + Date.now().toString(36), cx: sel.cx + 40, cy: sel.cy + 40 }; p.onLayers([...p.layers, c]); p.onSelect(c.id); }} />
               <Chip label="Borrar" onPress={() => { p.onLayers(p.layers.filter((x) => x.id !== sel.id)); p.onSelect(null); }} />
             </Chips>
@@ -93,6 +104,26 @@ export default function LayerPanel(p: Props) {
   );
 }
 
+/** Dibujito de la figura para el selector. */
+function ShapeIcon({ kind, fill }: { kind: LayerKind; fill: boolean }) {
+  const thin = STROKE_ONLY.includes(kind);
+  const w = kind === 'line' || kind.startsWith('arrow') ? 80 : kind === 'rect' || kind === 'round' ? 76 : 64;
+  const h = kind === 'line' ? 0 : kind === 'arrowThin' || kind === 'arrowBoth' ? 34 : kind === 'arrow' ? 44 : kind === 'rect' || kind === 'round' ? 54 : 64;
+  const filled = isFilled({ kind, fill });
+  return (
+    <Svg width={34} height={34} viewBox="-50 -50 100 100">
+      <Path
+        d={shapePath({ kind, w, h })}
+        fill={filled ? '#fff' : 'none'}
+        stroke={filled ? 'none' : '#fff'}
+        strokeWidth={thin ? 7 : 8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 function Swatches({ value, onPick, withNone, compact }: { value: string; onPick: (c: string) => void; withNone?: boolean; compact?: boolean }) {
   const list = withNone ? ['', '#000000', '#FFFFFF', '#FF3B30', '#FFCC00'] : COLORS;
   return (
@@ -109,6 +140,7 @@ function Swatches({ value, onPick, withNone, compact }: { value: string; onPick:
 }
 
 const st = StyleSheet.create({
+  tile: { width: 52, height: 52, borderRadius: 12, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 },
   lbl: { color: C.dim, fontSize: 13 },
   hint: { color: C.dim, textAlign: 'center', paddingHorizontal: 24, fontSize: 13 },

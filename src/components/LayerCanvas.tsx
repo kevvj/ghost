@@ -193,7 +193,8 @@ function LayerItem(props: ItemProps) {
 
 function ShapeSvg({ layer: l, k, bw, bh }: { layer: Layer; k: number; bw: number; bh: number }) {
   // Margen para que el trazo no se corte.
-  const pu = SW;
+  const sw = l.sw ?? SW;
+  const pu = sw;
   const vw = bw / k + 2 * pu;
   const vh = bh / k + 2 * pu;
   const filled = isFilled(l);
@@ -203,7 +204,7 @@ function ShapeSvg({ layer: l, k, bw, bh }: { layer: Layer; k: number; bw: number
         d={shapePath(l)}
         fill={filled ? l.color : 'none'}
         stroke={filled ? 'none' : l.color}
-        strokeWidth={SW}
+        strokeWidth={sw}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
