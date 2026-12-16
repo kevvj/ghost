@@ -9,12 +9,12 @@ module.exports = {
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'dark',
-    backgroundColor: '#0E0E10',
+    backgroundColor: '#000000',
     android: {
       package: 'app.ghost.editor',
       versionCode: apkVersion,
       adaptiveIcon: {
-        backgroundColor: '#FF5A36',
+        backgroundColor: '#000000',
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
         monochromeImage: './assets/android-icon-monochrome.png',
@@ -24,7 +24,7 @@ module.exports = {
       predictiveBackGestureEnabled: false,
     },
     plugins: [
-      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#0E0E10' }],
+      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#000000' }],
       ['expo-build-properties', { android: { enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true } }],
       'expo-video',
       ['expo-audio', { microphonePermission: false }],

@@ -119,5 +119,5 @@ const st = StyleSheet.create({
   box: { position: 'absolute', borderWidth: 2, borderColor: '#fff' },
   grid: { position: 'absolute', backgroundColor: '#ffffff55' },
   handle: { position: 'absolute', width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  dot: { width: 16, height: 16, borderRadius: 8, backgroundColor: C.accent, borderWidth: 2, borderColor: '#fff' },
+  dot: { width: 16, height: 16, borderRadius: 8, backgroundColor: C.accent, borderWidth: 2, borderColor: '#000' },
 });

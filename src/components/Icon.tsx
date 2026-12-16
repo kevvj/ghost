@@ -1,4 +1,8 @@
-import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
+import Svg, { Path, Polygon } from 'react-native-svg';
+
+// Fantasma con un play recortado: el nombre + lo que hace la app.
+const GHOST =
+  'M292 830V480A220 220 0 0 1 732 480V830Q695 890 658 830Q621 770 585 830Q548 890 512 830Q475 770 439 830Q402 890 365 830Q328 770 292 830ZM455 420V640L635 530Z';
 
 // Iconos dibujados a mano: sin fuentes ni imágenes, para que todo viaje en el bundle JS.
 const paths: Record<string, string> = {
@@ -42,13 +46,8 @@ export function Icon({ name, size = 22, color = '#fff' }: { name: keyof typeof p
 
 export function Logo({ size = 96 }: { size?: number }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 1024 1024">
-      <Rect width={1024} height={1024} rx={230} fill="#FF5A36" />
-      <Circle cx={372} cy={724} r={92} stroke="#fff" strokeWidth={58} fill="none" />
-      <Circle cx={652} cy={724} r={92} stroke="#fff" strokeWidth={58} fill="none" />
-      <Polygon points="398,640 454,652 626,196 600,182" fill="#fff" />
-      <Polygon points="626,640 570,652 398,196 424,182" fill="#fff" />
-      <Circle cx={512} cy={430} r={22} fill="#FF5A36" />
+    <Svg width={size} height={size} viewBox="200 260 624 660">
+      <Path fill="#fff" fillRule="evenodd" d={GHOST} />
     </Svg>
   );
 }

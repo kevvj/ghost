@@ -1,13 +1,14 @@
 export const C = {
-  bg: '#0E0E10',
-  panel: '#18181C',
-  panel2: '#232329',
-  line: '#2E2E36',
-  text: '#F4F4F6',
-  dim: '#9A9AA6',
-  accent: '#FF5A36',
-  accentDim: '#FF5A3633',
-  ok: '#3DD68C',
+  bg: '#000000',
+  panel: '#121212',
+  panel2: '#1E1E1E',
+  line: '#2A2A2A',
+  text: '#FFFFFF',
+  dim: '#8C8C8C',
+  accent: '#FFFFFF',
+  onAccent: '#000000',
+  accentDim: '#FFFFFF1A',
+  ok: '#FFFFFF',
 };
 
 export type Aspect = { label: string; value: number | null };

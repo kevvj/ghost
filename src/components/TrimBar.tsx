@@ -95,7 +95,7 @@ const st = StyleSheet.create({
   tick: { width: 3, borderRadius: 2, backgroundColor: '#ffffff40' },
   out: { position: 'absolute', top: 0, bottom: 0, backgroundColor: '#000b' },
   sel: { position: 'absolute', top: 0, bottom: 0, borderTopWidth: 3, borderBottomWidth: 3, borderColor: C.accent },
-  playhead: { position: 'absolute', top: -2, bottom: -2, width: 2, backgroundColor: '#fff' },
+  playhead: { position: 'absolute', top: -2, bottom: -2, width: 2, backgroundColor: C.dim },
   handle: { position: 'absolute', top: 0, width: HANDLE, height: 52, borderRadius: 6, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
-  grip: { width: 3, height: 18, borderRadius: 2, backgroundColor: '#fff' },
+  grip: { width: 3, height: 18, borderRadius: 2, backgroundColor: C.onAccent },
 });

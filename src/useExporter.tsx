@@ -60,7 +60,7 @@ export function useExporter() {
         <View style={st.bg}>
           <View style={st.box}>
             <View style={st.ok}>
-              <Icon name="check" size={30} color="#fff" />
+              <Icon name="check" size={30} color={C.onAccent} />
             </View>
             <Text style={st.title}>Guardado en la galería</Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>

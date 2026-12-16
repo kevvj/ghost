@@ -56,7 +56,7 @@ export default function AudioEditor({ file, onBack }: { file: Picked; onBack: ()
       <View style={st.stage}>
         <Text style={st.name} numberOfLines={2}>{file.name}</Text>
         <Pressable style={st.play} onPress={() => (status.playing ? player.pause() : player.play())}>
-          <Icon name={status.playing ? 'pause' : 'play'} size={34} />
+          <Icon name={status.playing ? 'pause' : 'play'} size={34} color={C.onAccent} />
         </Pressable>
       </View>
       <View style={{ gap: 14, paddingBottom: 30 }}>

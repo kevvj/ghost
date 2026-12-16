@@ -10,8 +10,8 @@ export function Btn({ label, onPress, icon, primary, disabled }: { label: string
       disabled={disabled}
       style={({ pressed }) => [s.btn, primary && s.btnPrimary, (pressed || disabled) && { opacity: 0.6 }]}
     >
-      {icon && <Icon name={icon} size={18} color={primary ? '#fff' : C.text} />}
-      <Text style={[s.btnText, primary && { color: '#fff' }]}>{label}</Text>
+      {icon && <Icon name={icon} size={18} color={primary ? C.onAccent : C.text} />}
+      <Text style={[s.btnText, primary && { color: C.onAccent }]}>{label}</Text>
     </Pressable>
   );
 }
