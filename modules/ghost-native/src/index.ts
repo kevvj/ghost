@@ -28,7 +28,10 @@ type Native = {
   otaBundleVersion(): number | null;
   installBundle(path: string, bundleVersion: number): Promise<void>;
   clearBundle(): void;
-  restart(): void;
+  canInstall(): boolean;
+  openInstallPermission(): void;
+  installApk(path: string): Promise<void>;
+  installError(): string | null;
   getInfo(uri: string): Promise<MediaInfo>;
   exportMedia(o: ExportOptions): Promise<string>;
   cancel(): Promise<void>;

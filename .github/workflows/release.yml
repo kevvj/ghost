@@ -30,6 +30,8 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
@@ -51,7 +53,9 @@ jobs:
           else
             NEED_APK=false; APK_VERSION=$PREV_APK
           fi
-          VERSION=$(node scripts/next-version.js "$(node -p "require('./prev.json').version || ''")" "$NEED_APK")
+          # Mensajes de todos los commits de este push ([minor]/[major] deciden la versión).
+          MSGS=$(git log --format=%B "${{ github.event.before }}..HEAD" 2>/dev/null || git log -1 --format=%B)
+          VERSION=$(node scripts/next-version.js "$(node -p "require('./prev.json').version || ''")" "$MSGS")
           echo "RUNTIME=$RUNTIME" >> $GITHUB_ENV
           echo "APK_VERSION=$APK_VERSION" >> $GITHUB_ENV
           echo "PREV_APK_URL=$PREV_APK_URL" >> $GITHUB_ENV

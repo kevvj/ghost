@@ -1,7 +1,6 @@
 package app.ghost.nativekit
 
 import android.content.Context
-import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
@@ -91,12 +90,13 @@ class GhostModule : Module() {
 
     Function("clearBundle") { Ota.clear(ctx) }
 
-    Function("restart") {
-      val c = ctx
-      val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)!!
-      val intent = Intent.makeRestartActivityTask(launch.component)
-      (appContext.currentActivity ?: c).startActivity(intent)
-      Runtime.getRuntime().exit(0)
+    Function("canInstall") { SelfUpdate.canInstall(ctx) }
+    Function("openInstallPermission") { SelfUpdate.openPermission(ctx) }
+    Function("installError") { SelfUpdate.lastError }
+
+    AsyncFunction("installApk") { path: String ->
+      SelfUpdate.lastError = null
+      SelfUpdate.install(ctx, File(Uri.parse(path).path!!))
     }
 
     AsyncFunction("getInfo") { uri: String ->

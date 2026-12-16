@@ -1,7 +1,6 @@
+import { reloadAppAsync } from 'expo';
 import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
-import { getContentUriAsync } from 'expo-file-system/legacy';
-import * as IntentLauncher from 'expo-intent-launcher';
 import { Ghost } from '../modules/ghost-native/src';
 import buildInfo from './build-info.json';
 
@@ -50,12 +49,12 @@ export async function checkForUpdate(): Promise<Plan> {
 const progressOf = (cb: (p: number) => void) => ({ bytesWritten, totalBytes }: { bytesWritten: number; totalBytes: number }) =>
   cb(totalBytes > 0 ? bytesWritten / totalBytes : 0);
 
-/** Descarga el JS nuevo, lo deja activo y reinicia la app. */
+/** Descarga el JS nuevo, lo deja activo y recarga la app sin cerrarla. */
 export async function applyBundle(m: Manifest, onProgress: (p: number) => void) {
   const dest = new File(Paths.cache, 'ota.bundle');
   const f = await File.downloadFileAsync(m.bundleUrl, dest, { idempotent: true, onProgress: progressOf(onProgress) });
   await Ghost!.installBundle(f.uri, m.bundleVersion);
-  Ghost!.restart();
+  await reloadAppAsync('Actualización');
 }
 
 /** Descarga el APK (si no está ya) y abre el instalador de Android. */
@@ -70,11 +69,8 @@ export async function downloadApk(m: Manifest, onProgress: (p: number) => void):
   return dest.uri;
 }
 
-export async function installApk(uri: string) {
-  const data = await getContentUriAsync(uri);
-  await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-    data,
-    type: 'application/vnd.android.package-archive',
-    flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
-  });
-}
+/** Instala encima sin pedir confirmar (Android 12+). Android cierra la app y la vuelve a abrir. */
+export const canInstall = () => Ghost?.canInstall() ?? false;
+export const askInstallPermission = () => Ghost?.openInstallPermission();
+export const installApk = (uri: string) => Ghost!.installApk(uri);
+export const installError = () => Ghost?.installError() ?? null;
