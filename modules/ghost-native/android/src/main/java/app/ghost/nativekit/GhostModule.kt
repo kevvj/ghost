@@ -84,13 +84,15 @@ class GhostModule : Module() {
     Function("apkVersion") { Ota.apkVersion(ctx).toInt() }
     Function("otaBundleVersion") { Ota.activeBundleVersion(ctx) }
 
-    AsyncFunction("installBundle") { path: String, bundleVersion: Int ->
-      Ota.install(ctx, File(Uri.parse(path).path!!), bundleVersion)
+    AsyncFunction("installBundle") { path: String, bundleVersion: Int, forApk: Int? ->
+      val f = File(Uri.parse(path).path!!)
+      if (forApk != null) Ota.install(ctx, f, bundleVersion, forApk.toLong()) else Ota.install(ctx, f, bundleVersion)
     }
 
     Function("clearBundle") { Ota.clear(ctx) }
 
     Function("canInstall") { SelfUpdate.canInstall(ctx) }
+    Function("clearUpdateNotice") { SelfUpdate.clearNotice(ctx) }
     Function("openInstallPermission") { SelfUpdate.openPermission(ctx) }
     Function("installError") { SelfUpdate.lastError }
 

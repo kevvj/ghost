@@ -31,13 +31,14 @@ object Ota {
   fun activeBundleVersion(ctx: Context): Int? =
     if (activeBundle(ctx) != null) readMeta(ctx)?.optInt("bundleVersion") else null
 
-  fun install(ctx: Context, downloaded: File, bundleVersion: Int) {
+  /** apkVersion: el APK para el que vale este bundle (por defecto, el instalado). */
+  fun install(ctx: Context, downloaded: File, bundleVersion: Int, apkVersion: Long = apkVersion(ctx)) {
     val d = dir(ctx); d.mkdirs()
     val tmp = File(d, "index.android.bundle.tmp")
     downloaded.copyTo(tmp, overwrite = true)
     downloaded.delete()
     if (!tmp.renameTo(bundle(ctx))) { tmp.copyTo(bundle(ctx), overwrite = true); tmp.delete() }
-    meta(ctx).writeText(JSONObject().put("apkVersion", apkVersion(ctx)).put("bundleVersion", bundleVersion).toString())
+    meta(ctx).writeText(JSONObject().put("apkVersion", apkVersion).put("bundleVersion", bundleVersion).toString())
   }
 
   fun clear(ctx: Context) { dir(ctx).deleteRecursively() }

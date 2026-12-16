@@ -57,7 +57,31 @@ object SelfUpdate {
     val t = p.getLong("reopen", 0)
     if (t == 0L || System.currentTimeMillis() - t > 600_000) return
     p.edit().remove("reopen").commit()
-    launch(ctx)
+    // Android 10+ a veces no deja abrir una pantalla desde segundo plano: por eso también va una notificación.
+    try { launch(ctx) } catch (_: Exception) {}
+    notifyUpdated(ctx)
+  }
+
+  private fun notifyUpdated(ctx: Context) {
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    if (Build.VERSION.SDK_INT >= 26) {
+      nm.createNotificationChannel(android.app.NotificationChannel("updates", "Actualizaciones", android.app.NotificationManager.IMPORTANCE_HIGH))
+    }
+    val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
+    val pi = PendingIntent.getActivity(ctx, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val b = (if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, "updates") else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx))
+      .setSmallIcon(ctx.applicationInfo.icon)
+      .setContentTitle("Ghost se actualizó")
+      .setContentText("Toca para abrir")
+      .setContentIntent(pi)
+      .setAutoCancel(true)
+    if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(120_000)
+    try { nm.notify(7, b.build()) } catch (_: SecurityException) {}
+  }
+
+  /** Quitar la notificación cuando la app ya está abierta. */
+  fun clearNotice(ctx: Context) {
+    (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(7)
   }
 
   fun launch(ctx: Context) {

@@ -26,9 +26,10 @@ export type MediaInfo = { width: number; height: number; durationMs: number; has
 type Native = {
   apkVersion(): number;
   otaBundleVersion(): number | null;
-  installBundle(path: string, bundleVersion: number): Promise<void>;
+  installBundle(path: string, bundleVersion: number, forApk?: number | null): Promise<void>;
   clearBundle(): void;
   canInstall(): boolean;
+  clearUpdateNotice(): void;
   openInstallPermission(): void;
   installApk(path: string): Promise<void>;
   installError(): string | null;

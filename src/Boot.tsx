@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { Ghost } from '../modules/ghost-native/src';
 import * as SplashScreen from 'expo-splash-screen';
 import { Logo } from './components/Icon';
 import { Btn, s as ui } from './components/ui';
 import { C } from './theme';
-import { applyBundle, askInstallPermission, canInstall, checkForUpdate, downloadApk, installApk, installError } from './update';
+import { applyBundle, askInstallPermission, canInstall, checkForUpdate, downloadApk, installApk, installError, prepareBundleForApk } from './update';
 
 type State =
   | { step: 'checking' }
   | { step: 'downloading'; label: string; p: number }
   | { step: 'permission'; uri: string; version: string }
-  | { step: 'installing'; version: string; slow: boolean }
+  | { step: 'installing'; version: string }
   | { step: 'error'; msg: string };
 
 /** Pantalla de carga: antes de abrir nada busca la actualización, la aplica y recién ahí entra. */
@@ -26,14 +27,22 @@ export default function Boot({ onReady }: { onReady: () => void }) {
       return setSt({ step: 'permission', uri, version });
     }
     pendingApk.current = null;
-    setSt({ step: 'installing', version, slow: false });
+    // Para avisar con una notificación si Android no deja reabrir la app sola (se pide una vez).
+    if (Platform.OS === 'android' && Platform.Version >= 33) {
+      await PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as any).catch(() => {});
+    }
+    setSt({ step: 'installing', version });
     await installApk(uri);
-    // Si en 25 s Android no cerró la app, algo falló: dejar continuar.
-    setTimeout(() => {
+    // Se espera aquí: Android cierra la app al instalar y la vuelve a abrir ya actualizada.
+    // Si falla o se cancela, entra sola; si en 2 min no pasó nada, también.
+    const t0 = Date.now();
+    const poll = setInterval(() => {
       const err = installError();
-      if (err) setSt({ step: 'error', msg: err });
-      else setSt({ step: 'installing', version, slow: true });
-    }, 25000);
+      if (err || Date.now() - t0 > 120_000) {
+        clearInterval(poll);
+        onReady();
+      }
+    }, 1000);
   };
 
   const run = async () => {
@@ -49,16 +58,20 @@ export default function Boot({ onReady }: { onReady: () => void }) {
         return;
       }
       const uri = await downloadApk(plan.m, (p) => setSt({ step: 'downloading', label, p }));
+      await prepareBundleForApk(plan.m);
       await install(uri, v);
     } catch (e: any) {
       // Sin internet o GitHub caído: no bloquear, abrir igual.
       if (e?.name === 'AbortError' || /network|fetch|timeout/i.test(String(e?.message))) return onReady();
+      // Cualquier otro error: se muestra un momento y entra sola.
       setSt({ step: 'error', msg: String(e?.message ?? e) });
+      setTimeout(onReady, 2500);
     }
   };
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});
+    try { Ghost?.clearUpdateNotice(); } catch {}
     if (!started.current) {
       started.current = true;
       run();
@@ -94,18 +107,16 @@ export default function Boot({ onReady }: { onReady: () => void }) {
         {st.step === 'installing' && (
           <>
             <Text style={b.msg}>Instalando v{st.version}…</Text>
+            <Text style={[b.msg, { fontSize: 12 }]}>Ghost se cierra y se vuelve a abrir sola.</Text>
             <View style={ui.bar}>
               <View style={[ui.barFill, { width: '100%' }]} />
             </View>
-            {st.slow && <Btn label="Continuar" onPress={onReady} />}
           </>
         )}
         {st.step === 'error' && (
           <>
             <Text style={b.msg}>No se pudo actualizar.</Text>
             <Text style={[b.msg, { fontSize: 12 }]}>{st.msg}</Text>
-            <Btn primary label="Reintentar" onPress={run} />
-            <Btn label="Continuar" onPress={onReady} />
           </>
         )}
       </View>

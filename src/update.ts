@@ -22,15 +22,38 @@ const info = buildInfo as { bundleVersion: number; version?: string };
 export const currentBundleVersion = info.bundleVersion;
 export const appVersion = info.version ?? 'dev';
 
+// La API de GitHub da siempre la última release (el link "latest" de github.com queda en caché unos minutos).
+// Con ETag, las consultas repetidas responden 304 y no gastan el límite de la API.
+let etag = '';
+let lastManifest: Manifest | null = null;
+
 async function fetchManifest(timeoutMs = 8000): Promise<Manifest | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetch(`https://github.com/${repo}/releases/latest/download/update.json?t=${Date.now()}`, {
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/vnd.github+json', ...(etag ? { 'If-None-Match': etag } : {}) },
+    });
+    if (r.status === 304 && lastManifest) return lastManifest;
+    if (r.ok) {
+      const rel = await r.json();
+      const asset = rel.assets?.find((a: any) => a.name === 'update.json');
+      if (asset) {
+        const m = await fetch(asset.browser_download_url, { signal: ctrl.signal });
+        if (m.ok) {
+          lastManifest = (await m.json()) as Manifest;
+          etag = r.headers.get('etag') ?? '';
+          return lastManifest;
+        }
+      }
+    }
+    // Plan B (límite de la API agotado, etc.).
+    const r2 = await fetch(`https://github.com/${repo}/releases/latest/download/update.json?t=${Date.now()}`, {
       signal: ctrl.signal,
       headers: { 'Cache-Control': 'no-cache' },
     });
-    return r.ok ? ((await r.json()) as Manifest) : null;
+    return r2.ok ? ((await r2.json()) as Manifest) : null;
   } finally {
     clearTimeout(t);
   }
@@ -57,7 +80,16 @@ export async function applyBundle(m: Manifest, onProgress: (p: number) => void) 
   await reloadAppAsync('Actualización');
 }
 
-/** Descarga el APK (si no está ya) y abre el instalador de Android. */
+/** Si la release trae una interfaz más nueva que la del APK, se deja lista para el APK nuevo: una sola actualización. */
+export async function prepareBundleForApk(m: Manifest) {
+  if (m.bundleVersion <= m.apkVersion || !Ghost) return;
+  try {
+    const f = await File.downloadFileAsync(m.bundleUrl, new File(Paths.cache, 'ota-next.bundle'), { idempotent: true });
+    await Ghost.installBundle(f.uri, m.bundleVersion, m.apkVersion);
+  } catch {}
+}
+
+/** Descarga el APK (si no está ya). */
 export async function downloadApk(m: Manifest, onProgress: (p: number) => void): Promise<string> {
   const dest = new File(Paths.cache, `ghost-${m.apkVersion}.apk`);
   if (!dest.exists) {
