@@ -1,0 +1,13 @@
+# Va en ~/pdfstudio/deploy/caddy-extra/ del VPS: HTTPS para la API de links de Ghost.
+ghost.157-137-234-182.sslip.io {
+	encode gzip
+	header -Server
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy 172.30.0.80:8200 {
+		transport http {
+			response_header_timeout 5m
+		}
+	}
+}

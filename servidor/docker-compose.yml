@@ -1,0 +1,25 @@
+# API de links de Ghost en el VPS. Entra a la red de Caddy (pdfstudio_edge, IP fija).
+# Se despliega sola desde main con desplegar.sh (cron cada 2 min).
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      GHOST_KEY: ${GHOST_KEY}
+      PORT: "8200"
+      MAX_MB: "300"
+    tmpfs:
+      - /tmp:size=1500m
+    mem_limit: 1g
+    # Prioridad baja: el bot de WhatsApp y las otras apps van primero.
+    cpu_shares: 256
+    cpus: 2
+    logging:
+      options: { max-size: "5m", max-file: "2" }
+    networks:
+      edge:
+        ipv4_address: 172.30.0.80
+networks:
+  edge:
+    name: pdfstudio_edge
+    external: true

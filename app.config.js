@@ -30,12 +30,17 @@ module.exports = {
       ['expo-audio', { microphonePermission: false }],
       ['expo-image-picker', { microphonePermission: false, cameraPermission: false }],
       ['expo-media-library', { savePhotosPermission: 'Ghost guarda tus ediciones en la galería.', granularPermissions: ['photo', 'video', 'audio'] }],
+      // Recibir links, videos, fotos y audios desde "Compartir" de otras apps.
+      ['expo-sharing', { android: { enabled: true, singleShareMimeTypes: ['text/plain', 'video/*', 'image/*', 'audio/*'] } }],
       './plugins/withReleaseSigning',
     ],
     extra: {
       updateRepo: process.env.GITHUB_REPOSITORY || '',
       runtime: process.env.RUNTIME || 'dev',
       apkVersion,
+      // Descargas por link: API en el VPS (servidor/). La clave solo frena a curiosos.
+      linkServer: 'https://ghost.157-137-234-182.sslip.io',
+      linkKey: process.env.GHOST_KEY || '',
     },
   },
 };

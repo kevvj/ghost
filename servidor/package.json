@@ -1,0 +1,1 @@
+{ "name": "ghost-servidor", "private": true, "type": "module", "scripts": { "start": "node servidor.mjs" } }

@@ -48,3 +48,4 @@ CLAUDE.md
 graphify-out/
 modules/*/android/build/
 modules/*/android/.cxx/
+.claude/settings.local.json

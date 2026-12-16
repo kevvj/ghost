@@ -6,7 +6,7 @@ name: Publicar actualización
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', '.gitignore']
+    paths-ignore: ['**.md', '.gitignore', 'servidor/**']
   workflow_dispatch:
     inputs:
       force_apk:
@@ -28,6 +28,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BUILD: ${{ github.run_number }}
       REPO: ${{ github.repository }}
+      GHOST_KEY: ${{ secrets.GHOST_KEY }}
     steps:
       - uses: actions/checkout@v5
         with:

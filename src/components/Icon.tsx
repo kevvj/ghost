@@ -25,6 +25,7 @@ const paths: Record<string, string> = {
   share: 'M12 15V3M7 8l5-5 5 5M5 13v7h14v-7',
   play: '',
   pause: 'M8 5v14M16 5v14',
+  link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
   hd: 'M3 6h18v12H3zM7 9v6M11 9v6M7 12h4M14 9v6h2a3 3 0 0 0 0-6z',
 };
 

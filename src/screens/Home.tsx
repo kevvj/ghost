@@ -4,14 +4,16 @@ import { C } from '../theme';
 import { appVersion } from '../update';
 
 export type Kind = 'video' | 'image' | 'audio';
+export type Action = Kind | 'link';
 
-const cards: { kind: Kind; title: string; sub: string; icon: 'video' | 'image' | 'audio' }[] = [
+const cards: { kind: Action; title: string; sub: string; icon: 'video' | 'image' | 'audio' | 'link' }[] = [
+  { kind: 'link', title: 'Desde un link', sub: 'TikTok, Instagram, YouTube, X…', icon: 'link' },
   { kind: 'video', title: 'Video', sub: 'Cortar, encuadre, velocidad, audio', icon: 'video' },
   { kind: 'image', title: 'Foto', sub: 'Recortar, proporción, girar', icon: 'image' },
   { kind: 'audio', title: 'Audio', sub: 'Cortar, volumen, velocidad', icon: 'audio' },
 ];
 
-export default function Home({ onPick }: { onPick: (k: Kind) => void }) {
+export default function Home({ onPick }: { onPick: (k: Action) => void }) {
   return (
     <View style={st.root}>
       <View style={st.top}>
