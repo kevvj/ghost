@@ -58,7 +58,8 @@ jobs:
           echo "Runtime $RUNTIME (antes: $PREV_RUNTIME) -> APK nuevo: $NEED_APK"
 
       - name: Versión del bundle
-        run: echo "{ \"bundleVersion\": $BUILD }" > src/build-info.json
+        run: |
+          echo "{ \"bundleVersion\": $BUILD }" > src/build-info.json
 
       # ---------- APK (solo si cambió algo nativo) ----------
       - uses: actions/setup-java@v4
