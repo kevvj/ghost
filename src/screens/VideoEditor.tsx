@@ -1,18 +1,19 @@
 import { useEvent, useEventListener } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect, useMemo, useState } from 'react';
+import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
+import { memo, useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
-import CropBox, { fitRect } from '../components/CropBox';
+import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Icon } from '../components/Icon';
 import TrimBar from '../components/TrimBar';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
 import { outPath, Picked, pickAudio } from '../media';
-import { ASPECTS, C } from '../theme';
+import { ASPECTS, C, fmtTime } from '../theme';
 import { useExporter } from '../useExporter';
 
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
+const isFull = (c: CropRect) => c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999;
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const VOLUMES = [0, 0.5, 1, 1.5, 2];
 const QUALITIES = [
@@ -29,6 +30,131 @@ const TABS = [
   { key: 'audio', label: 'Audio', icon: 'volume' },
 ];
 
+type Media = { w: number; h: number; dur: number; hasAudio: boolean };
+
+/** Reproduce en bucle solo la parte elegida. No guarda estado: no redibuja nada. */
+function LoopGuard({ player, start, end }: { player: VideoPlayer; start: number; end: number }) {
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
+    const ms = currentTime * 1000;
+    if (end > 0 && player.playing && (ms >= end - 40 || ms < start - 200)) player.currentTime = start / 1000;
+  });
+  return null;
+}
+
+/** Posición actual: solo la usan los componentes que la muestran. */
+function usePosition(player: VideoPlayer) {
+  const [pos, setPos] = useState(0);
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => setPos(currentTime * 1000));
+  return pos;
+}
+
+function PlayBar({ player, playing, start, end }: { player: VideoPlayer; playing: boolean; start: number; end: number }) {
+  const pos = usePosition(player);
+  const toggle = () => {
+    if (playing) return player.pause();
+    if (pos >= end - 100 || pos < start) player.currentTime = start / 1000;
+    player.play();
+  };
+  return (
+    <View style={st.playBar}>
+      <Pressable onPress={toggle} hitSlop={14} style={st.playBtn}>
+        <Icon name={playing ? 'pause' : 'play'} size={20} color={C.onAccent} />
+      </Pressable>
+      <Text style={st.clock}>
+        {fmtTime(Math.max(0, pos - start))} / {fmtTime(end - start)}
+      </Text>
+    </View>
+  );
+}
+
+function TrimPanel(props: { player: VideoPlayer; dur: number; start: number; end: number; onChange: (a: number, b: number) => void }) {
+  const pos = usePosition(props.player);
+  return (
+    <TrimBar
+      durationMs={props.dur}
+      start={props.start}
+      end={props.end}
+      position={pos}
+      onChange={props.onChange}
+      onSeek={(ms) => (props.player.currentTime = ms / 1000)}
+    />
+  );
+}
+
+type PreviewProps = {
+  player: VideoPlayer;
+  box: { w: number; h: number };
+  media: Media;
+  crop: CropRect;
+  rotation: number;
+  flipH: boolean;
+  flipV: boolean;
+  borders: boolean;
+  aspect: number | null;
+  editingCrop: boolean;
+  onCrop: (r: CropRect) => void;
+  onTap: () => void;
+};
+
+const Preview = memo(function Preview(p: PreviewProps) {
+  // En modo recorte se deja margen para que las agarraderas se puedan tocar bien.
+  const margin = p.editingCrop ? CROP_MARGIN * 2 : 0;
+  const c = p.editingCrop ? FULL : p.crop;
+  const cw = p.media.w * c.w;
+  const ch = p.media.h * c.h;
+  const rot = p.editingCrop ? 0 : p.rotation;
+  const turned = rot % 180 !== 0;
+  const ow = turned ? ch : cw;
+  const oh = turned ? cw : ch;
+  let fw = ow;
+  let fh = oh;
+  if (p.borders && p.aspect && !p.editingCrop) {
+    if (ow / oh > p.aspect) fh = ow / p.aspect;
+    else fw = oh * p.aspect;
+  }
+  const k = Math.min((p.box.w - margin) / fw, (p.box.h - margin) / fh);
+  if (!(k > 0)) return null;
+  const r90 = p.rotation % 180 !== 0;
+
+  return (
+    <Pressable onPress={p.editingCrop ? undefined : p.onTap} disabled={p.editingCrop}>
+      <View style={{ width: fw * k, height: fh * k, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          style={{
+            width: cw * k,
+            height: ch * k,
+            overflow: p.editingCrop ? 'visible' : 'hidden',
+            transform: [{ rotate: `${rot}deg` }, { scaleX: p.flipH && !p.editingCrop ? -1 : 1 }, { scaleY: p.flipV && !p.editingCrop ? -1 : 1 }],
+          }}
+        >
+          <VideoView
+            player={p.player}
+            nativeControls={false}
+            contentFit="fill"
+            surfaceType="textureView"
+            style={{
+              position: 'absolute',
+              left: -c.x * p.media.w * k,
+              top: -c.y * p.media.h * k,
+              width: p.media.w * k,
+              height: p.media.h * k,
+            }}
+          />
+          {p.editingCrop && (
+            <CropBox
+              width={p.media.w * k}
+              height={p.media.h * k}
+              rect={p.crop}
+              aspect={p.aspect ? (r90 ? 1 / p.aspect : p.aspect) : null}
+              onChange={p.onCrop}
+            />
+          )}
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
 export default function VideoEditor({ file, onBack }: { file: Picked; onBack: () => void }) {
   const player = useVideoPlayer(file.uri, (p) => {
     p.timeUpdateEventInterval = 0.1;
@@ -36,14 +162,15 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
   });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
 
-  const [media, setMedia] = useState({ w: file.width || 1080, h: file.height || 1920, dur: 0, hasAudio: true });
+  const [media, setMedia] = useState<Media>({ w: file.width || 1080, h: file.height || 1920, dur: 0, hasAudio: true });
   const [tab, setTab] = useState('trim');
-  const [pos, setPos] = useState(0);
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(0);
   const [aspectIdx, setAspectIdx] = useState(0);
   const [borders, setBorders] = useState(false);
   const [crop, setCrop] = useState<CropRect>(FULL);
+  const [cropEditing, setCropEditing] = useState(true);
+  const [applied, setApplied] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
@@ -68,17 +195,10 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
   }, [file.uri]);
 
   useEventListener(player, 'sourceLoad', ({ duration }) => {
-    if (!media.dur && duration) {
-      setMedia((m) => ({ ...m, dur: duration * 1000 }));
-      setEnd(duration * 1000);
+    if (duration) {
+      setMedia((m) => (m.dur ? m : { ...m, dur: duration * 1000 }));
+      setEnd((e) => e || duration * 1000);
     }
-  });
-
-  // Reproducir en bucle solo la parte elegida.
-  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
-    const ms = currentTime * 1000;
-    setPos(ms);
-    if (end > 0 && ms >= end - 40 && player.playing) player.currentTime = start / 1000;
   });
 
   useEffect(() => {
@@ -100,6 +220,7 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
 
   const chooseAspect = (i: number, withBorders = borders) => {
     setAspectIdx(i);
+    setCropEditing(true);
     const a = ASPECTS[i].value;
     // En modo recorte, el rectángulo se ajusta a la proporción final (teniendo en cuenta el giro).
     if (withBorders) setCrop(FULL);
@@ -113,32 +234,19 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
     if (a && !borders) setCrop(fitRect(next % 180 ? 1 / a : a, media.w, media.h));
   };
 
-  const togglePlay = () => (isPlaying ? player.pause() : player.play());
-  const seek = (ms: number) => {
-    player.currentTime = ms / 1000;
-    setPos(ms);
+  const changeTab = (k: string) => {
+    // Al entrar a Encuadre: si ya hay un recorte se muestra el resultado; si no, se edita.
+    if (k === 'crop') setCropEditing(isFull(crop) && !borders);
+    setTab(k);
   };
 
-  // ---------- Vista previa ----------
-  const preview = useMemo(() => {
-    if (!box.w || !box.h) return null;
-    const editingCrop = tab === 'crop' && !borders;
-    const c = editingCrop ? FULL : crop;
-    const cw = media.w * c.w;
-    const ch = media.h * c.h;
-    const rot = editingCrop ? 0 : rotation;
-    const turned = rot % 180 !== 0;
-    const ow = turned ? ch : cw;
-    const oh = turned ? cw : ch;
-    let fw = ow;
-    let fh = oh;
-    if (borders && aspect) {
-      if (ow / oh > aspect) fh = ow / aspect;
-      else fw = oh * aspect;
-    }
-    const k = Math.min(box.w / fw, box.h / fh);
-    return { k, c, cw, ch, fw, fh, rot, editingCrop };
-  }, [box, tab, borders, crop, media, rotation, aspect]);
+  const confirmCrop = () => {
+    setCropEditing(false);
+    setApplied(true);
+    setTimeout(() => setApplied(false), 1600);
+  };
+
+  const togglePlay = () => (player.playing ? player.pause() : player.play());
 
   const doExport = (audioOnly: boolean) => {
     setSheet(false);
@@ -163,72 +271,84 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
     });
   };
 
+  const editingCrop = tab === 'crop' && !borders && cropEditing;
+
   return (
     <View style={{ flex: 1 }}>
+      <LoopGuard player={player} start={start} end={end} />
       <Header title="Video" onBack={onBack} right={<Btn primary label="Exportar" onPress={() => setSheet(true)} />} />
 
       <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
-        {preview && (
-          <Pressable onPress={preview.editingCrop ? undefined : togglePlay}>
-            <View style={{ width: preview.fw * preview.k, height: preview.fh * preview.k, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
-              <View
-                style={{
-                  width: preview.cw * preview.k,
-                  height: preview.ch * preview.k,
-                  overflow: 'hidden',
-                  transform: [{ rotate: `${preview.rot}deg` }, { scaleX: flipH && !preview.editingCrop ? -1 : 1 }, { scaleY: flipV && !preview.editingCrop ? -1 : 1 }],
-                }}
-              >
-                <VideoView
-                  player={player}
-                  nativeControls={false}
-                  contentFit="fill"
-                  surfaceType="textureView"
-                  style={{
-                    position: 'absolute',
-                    left: -preview.c.x * media.w * preview.k,
-                    top: -preview.c.y * media.h * preview.k,
-                    width: media.w * preview.k,
-                    height: media.h * preview.k,
-                  }}
-                />
-                {preview.editingCrop && (
-                  <CropBox
-                    width={media.w * preview.k}
-                    height={media.h * preview.k}
-                    rect={crop}
-                    aspect={aspect ? (r90 ? 1 / aspect : aspect) : null}
-                    onChange={setCrop}
-                  />
-                )}
-              </View>
-            </View>
-          </Pressable>
+        {box.w > 0 && (
+          <Preview
+            player={player}
+            box={box}
+            media={media}
+            crop={crop}
+            rotation={rotation}
+            flipH={flipH}
+            flipV={flipV}
+            borders={borders}
+            aspect={aspect}
+            editingCrop={editingCrop}
+            onCrop={setCrop}
+            onTap={togglePlay}
+          />
         )}
-        {!isPlaying && tab !== 'crop' && (
-          <View style={st.playBadge} pointerEvents="none">
-            <Icon name="play" size={28} />
+        {applied && (
+          <View style={st.applied} pointerEvents="none">
+            <Icon name="check" size={18} color={C.onAccent} />
+            <Text style={st.appliedText}>Recorte aplicado</Text>
           </View>
         )}
       </View>
 
-      <View style={st.panel}>
-        {tab === 'trim' && <TrimBar durationMs={media.dur} start={start} end={end} position={pos} onChange={(a, b) => { setStart(a); setEnd(b); }} onSeek={seek} />}
+      <PlayBar player={player} playing={isPlaying} start={start} end={end} />
 
-        {tab === 'crop' && (
-          <View style={{ gap: 12 }}>
-            <Chips>
-              {ASPECTS.map((a, i) => (
-                <Chip key={a.label} label={a.label} active={i === aspectIdx} onPress={() => chooseAspect(i)} />
-              ))}
-            </Chips>
-            <Chips>
-              <Chip label="Recortar" active={!borders} onPress={() => { setBorders(false); chooseAspect(aspectIdx, false); }} />
-              <Chip label="Con bordes" active={borders} onPress={() => { setBorders(true); chooseAspect(aspectIdx, true); }} />
-              <Chip label="Restablecer" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); }} />
-            </Chips>
-          </View>
+      <View style={st.panel}>
+        {tab === 'trim' && (
+          <TrimPanel
+            player={player}
+            dur={media.dur}
+            start={start}
+            end={end}
+            onChange={(a, b) => {
+              setStart(a);
+              setEnd(b);
+            }}
+          />
         )}
+
+        {tab === 'crop' &&
+          (editingCrop || (borders && cropEditing) ? (
+            <View style={{ gap: 12 }}>
+              <Chips>
+                {ASPECTS.map((a, i) => (
+                  <Chip key={a.label} label={a.label} active={i === aspectIdx} onPress={() => chooseAspect(i)} />
+                ))}
+              </Chips>
+              <Chips>
+                <Chip label="Recortar" active={!borders} onPress={() => { setBorders(false); chooseAspect(aspectIdx, false); }} />
+                <Chip label="Con bordes" active={borders} onPress={() => { setBorders(true); chooseAspect(aspectIdx, true); }} />
+                <Chip label="Restablecer" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); }} />
+              </Chips>
+              <View style={st.row}>
+                <Btn primary label="Confirmar" icon="check" onPress={confirmCrop} />
+              </View>
+            </View>
+          ) : (
+            <View style={{ gap: 12, alignItems: 'center' }}>
+              <Text style={{ color: C.dim }}>
+                {isFull(crop) && !borders ? 'Sin recorte' : `Encuadre aplicado · ${ASPECTS[aspectIdx].label}${borders ? ' con bordes' : ''}`}
+              </Text>
+              <View style={st.row}>
+                <Btn primary label="Editar recorte" icon="crop" onPress={() => setCropEditing(true)} />
+                {(!isFull(crop) || borders) && (
+                  <Btn label="Quitar" icon="close" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); setCropEditing(true); }} />
+                )}
+              </View>
+            </View>
+          ))}
 
         {tab === 'rotate' && (
           <View style={st.row}>
@@ -271,7 +391,7 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
         )}
       </View>
 
-      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      <Tabs tabs={TABS} value={tab} onChange={changeTab} />
 
       <Modal visible={sheet} transparent animationType="slide" onRequestClose={() => setSheet(false)} statusBarTranslucent>
         <Pressable style={st.sheetBg} onPress={() => setSheet(false)}>
@@ -298,8 +418,12 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
 
 const st = StyleSheet.create({
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
-  playBadge: { position: 'absolute', width: 64, height: 64, borderRadius: 32, backgroundColor: '#0008', alignItems: 'center', justifyContent: 'center' },
-  panel: { minHeight: 150, justifyContent: 'center', paddingVertical: 14, backgroundColor: C.bg },
+  applied: { position: 'absolute', top: 16, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
+  appliedText: { color: C.onAccent, fontWeight: '700' },
+  playBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: C.bg },
+  playBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
+  clock: { color: C.dim, fontVariant: ['tabular-nums'], fontSize: 13 },
+  panel: { minHeight: 140, justifyContent: 'center', paddingVertical: 12, backgroundColor: C.bg },
   row: { flexDirection: 'row', justifyContent: 'center', gap: 10, flexWrap: 'wrap', paddingHorizontal: 16 },
   sheetBg: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-end' },
   sheet: { backgroundColor: C.panel, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingVertical: 20, paddingBottom: 40, gap: 10 },

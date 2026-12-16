@@ -12,7 +12,7 @@ type Props = {
 };
 
 const MIN_MS = 300;
-const HANDLE = 22;
+const HANDLE = 28;
 
 export default function TrimBar({ durationMs, start, end, position, onChange, onSeek }: Props) {
   const [width, setWidth] = useState(1);
