@@ -1,0 +1,132 @@
+name: Publicar actualización
+
+# Cada push a main publica una release nueva:
+#  - Si solo cambió JS  -> bundle nuevo (la app lo baja al abrir, ~1 min de CI).
+#  - Si cambió lo nativo -> APK nuevo (la app lo descarga e instala al abrir).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.gitignore']
+  workflow_dispatch:
+    inputs:
+      force_apk:
+        description: 'Compilar APK aunque no haya cambios nativos'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ github.run_number }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Comparar con la última release
+        id: plan
+        run: |
+          RUNTIME=$(node scripts/fingerprint.js)
+          curl -fsSL "https://github.com/$REPO/releases/latest/download/update.json" -o prev.json || echo '{}' > prev.json
+          PREV_RUNTIME=$(node -p "require('./prev.json').runtime || ''")
+          PREV_APK=$(node -p "require('./prev.json').apkVersion || 0")
+          PREV_APK_URL=$(node -p "require('./prev.json').apkUrl || ''")
+          if [ "${{ inputs.force_apk }}" = "true" ] || [ "$RUNTIME" != "$PREV_RUNTIME" ] || [ -z "$PREV_APK_URL" ]; then
+            NEED_APK=true; APK_VERSION=$BUILD
+          else
+            NEED_APK=false; APK_VERSION=$PREV_APK
+          fi
+          echo "RUNTIME=$RUNTIME" >> $GITHUB_ENV
+          echo "APK_VERSION=$APK_VERSION" >> $GITHUB_ENV
+          echo "PREV_APK_URL=$PREV_APK_URL" >> $GITHUB_ENV
+          echo "need_apk=$NEED_APK" >> $GITHUB_OUTPUT
+          echo "Runtime $RUNTIME (antes: $PREV_RUNTIME) -> APK nuevo: $NEED_APK"
+
+      - name: Versión del bundle
+        run: echo "{ \"bundleVersion\": $BUILD }" > src/build-info.json
+
+      # ---------- APK (solo si cambió algo nativo) ----------
+      - uses: actions/setup-java@v4
+        if: steps.plan.outputs.need_apk == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.plan.outputs.need_apk == 'true'
+
+      - name: Compilar APK
+        if: steps.plan.outputs.need_apk == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Falta el secret KEYSTORE_BASE64"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          npx expo prebuild --platform android --clean --no-install
+          cd android
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/ghost.apk
+
+      - name: Reutilizar APK anterior
+        if: steps.plan.outputs.need_apk != 'true'
+        run: |
+          mkdir -p out
+          curl -fsSL "$PREV_APK_URL" -o out/ghost.apk
+
+      # ---------- Bundle JS (siempre) ----------
+      - name: Bundle JS
+        run: |
+          npx expo export:embed --platform android --dev false --minify true --bytecode \
+            --entry-file index.ts --bundle-output out/index.android.bundle --assets-dest out/assets
+          if [ -n "$(find out/assets -type f 2>/dev/null)" ]; then
+            echo "::warning::El JS usa imágenes/fuentes; solo se actualizan con APK nuevo."
+          fi
+
+      - name: Manifiesto
+        run: |
+          BASE="https://github.com/$REPO/releases/download/v$BUILD"
+          APK_URL="$BASE/ghost.apk"  # el APK siempre va adjunto a esta release
+          node -e "
+            const fs = require('fs');
+            fs.writeFileSync('out/update.json', JSON.stringify({
+              runtime: process.env.RUNTIME,
+              apkVersion: Number(process.env.APK_VERSION),
+              apkUrl: '$APK_URL',
+              bundleVersion: Number(process.env.BUILD),
+              bundleUrl: '$BASE/index.android.bundle',
+              notes: process.argv[1],
+              date: new Date().toISOString(),
+            }, null, 2));
+          " "$(git log -1 --pretty=%s)"
+          cat out/update.json
+
+      - name: Publicar release
+        run: |
+          gh release create "v$BUILD" out/ghost.apk out/index.android.bundle out/update.json \
+            --title "Ghost v$BUILD" --notes "$(git log -1 --pretty=%B)" --latest
+
+      - name: Borrar releases viejas (deja 8)
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[8:][].tagName' | while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done

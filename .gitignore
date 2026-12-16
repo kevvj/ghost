@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Ghost
+.keystore/
+out/
+prev.json
+CLAUDE.md
+graphify-out/

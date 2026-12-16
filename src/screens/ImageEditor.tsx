@@ -1,0 +1,159 @@
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { useEffect, useMemo, useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
+import type { CropRect } from '../../modules/ghost-native/src';
+import CropBox, { fitRect } from '../components/CropBox';
+import { Btn, Chip, Chips, Header, Tabs } from '../components/ui';
+import { Picked } from '../media';
+import { ASPECTS, C } from '../theme';
+import { useExporter } from '../useExporter';
+
+const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
+const SIZES = [
+  { label: 'Original', v: 0 },
+  { label: '2160 px', v: 2160 },
+  { label: '1080 px', v: 1080 },
+  { label: '720 px', v: 720 },
+];
+const TABS = [
+  { key: 'crop', label: 'Encuadre', icon: 'crop' },
+  { key: 'rotate', label: 'Girar', icon: 'rotate' },
+  { key: 'size', label: 'Tamaño', icon: 'hd' },
+];
+
+export default function ImageEditor({ file, onBack }: { file: Picked; onBack: () => void }) {
+  const [img, setImg] = useState({ w: file.width || 1, h: file.height || 1 });
+  const [tab, setTab] = useState('crop');
+  const [aspectIdx, setAspectIdx] = useState(0);
+  const [crop, setCrop] = useState<CropRect>(FULL);
+  const [rotation, setRotation] = useState(0);
+  const [flipH, setFlipH] = useState(false);
+  const [flipV, setFlipV] = useState(false);
+  const [size, setSize] = useState(0);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const exporter = useExporter();
+
+  useEffect(() => {
+    Image.getSize(file.uri, (w, h) => setImg({ w, h }), () => {});
+  }, [file.uri]);
+
+  const r90 = rotation % 180 !== 0;
+  const chooseAspect = (i: number, rot = rotation) => {
+    setAspectIdx(i);
+    const a = ASPECTS[i].value;
+    setCrop(fitRect(a ? (rot % 180 ? 1 / a : a) : null, img.w, img.h));
+  };
+
+  const view = useMemo(() => {
+    if (!box.w) return null;
+    const editing = tab === 'crop';
+    const c = editing ? FULL : crop;
+    const cw = img.w * c.w;
+    const ch = img.h * c.h;
+    const rot = editing ? 0 : rotation;
+    const ow = rot % 180 ? ch : cw;
+    const oh = rot % 180 ? cw : ch;
+    const k = Math.min(box.w / ow, box.h / oh);
+    return { k, c, cw, ch, ow, oh, rot, editing };
+  }, [box, tab, crop, img, rotation]);
+
+  const save = () =>
+    exporter.runTask(async () => {
+      const ctx = ImageManipulator.manipulate(file.uri);
+      const full = crop.x < 0.001 && crop.y < 0.001 && crop.w > 0.999 && crop.h > 0.999;
+      if (!full) {
+        ctx.crop({
+          originX: Math.round(crop.x * img.w),
+          originY: Math.round(crop.y * img.h),
+          width: Math.round(crop.w * img.w),
+          height: Math.round(crop.h * img.h),
+        });
+      }
+      if (rotation) ctx.rotate(rotation);
+      if (flipH) ctx.flip('horizontal');
+      if (flipV) ctx.flip('vertical');
+      if (size) {
+        let w = crop.w * img.w;
+        let h = crop.h * img.h;
+        if (r90) [w, h] = [h, w];
+        if (Math.max(w, h) > size) ctx.resize(w >= h ? { width: size } : { height: size });
+      }
+      const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
+      return out.uri;
+    });
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Header title="Foto" onBack={onBack} right={<Btn primary label="Guardar" onPress={save} />} />
+      <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
+        {view && (
+          <View style={{ width: view.ow * view.k, height: view.oh * view.k, alignItems: 'center', justifyContent: 'center' }}>
+            <View
+              style={{
+                width: view.cw * view.k,
+                height: view.ch * view.k,
+                overflow: 'hidden',
+                transform: [{ rotate: `${view.rot}deg` }, { scaleX: flipH && !view.editing ? -1 : 1 }, { scaleY: flipV && !view.editing ? -1 : 1 }],
+              }}
+            >
+              <Image
+                source={{ uri: file.uri }}
+                style={{ position: 'absolute', left: -view.c.x * img.w * view.k, top: -view.c.y * img.h * view.k, width: img.w * view.k, height: img.h * view.k }}
+              />
+              {view.editing && (
+                <CropBox
+                  width={img.w * view.k}
+                  height={img.h * view.k}
+                  rect={crop}
+                  aspect={ASPECTS[aspectIdx].value ? (r90 ? 1 / ASPECTS[aspectIdx].value! : ASPECTS[aspectIdx].value) : null}
+                  onChange={setCrop}
+                />
+              )}
+            </View>
+          </View>
+        )}
+      </View>
+
+      <View style={st.panel}>
+        {tab === 'crop' && (
+          <Chips>
+            {ASPECTS.map((a, i) => (
+              <Chip key={a.label} label={a.label} active={i === aspectIdx} onPress={() => chooseAspect(i)} />
+            ))}
+            <Chip label="Restablecer" onPress={() => { setAspectIdx(0); setCrop(FULL); }} />
+          </Chips>
+        )}
+        {tab === 'rotate' && (
+          <View style={st.row}>
+            <Btn
+              label="Girar 90°"
+              icon="rotate"
+              onPress={() => {
+                const next = (rotation + 90) % 360;
+                setRotation(next);
+                if (ASPECTS[aspectIdx].value) chooseAspect(aspectIdx, next);
+              }}
+            />
+            <Btn label="Espejo" icon="flipH" onPress={() => setFlipH(!flipH)} />
+            <Btn label="Voltear" icon="flipV" onPress={() => setFlipV(!flipV)} />
+          </View>
+        )}
+        {tab === 'size' && (
+          <Chips>
+            {SIZES.map((x) => (
+              <Chip key={x.v} label={x.label} active={x.v === size} onPress={() => setSize(x.v)} />
+            ))}
+          </Chips>
+        )}
+      </View>
+      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      {exporter.ui}
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
+  panel: { minHeight: 110, justifyContent: 'center', paddingVertical: 14, backgroundColor: C.bg },
+  row: { flexDirection: 'row', justifyContent: 'center', gap: 10, flexWrap: 'wrap', paddingHorizontal: 16 },
+});

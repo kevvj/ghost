@@ -1,0 +1,50 @@
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Icon, Logo } from '../components/Icon';
+import { C } from '../theme';
+import { currentBundleVersion } from '../update';
+
+export type Kind = 'video' | 'image' | 'audio';
+
+const cards: { kind: Kind; title: string; sub: string; icon: 'video' | 'image' | 'audio' }[] = [
+  { kind: 'video', title: 'Video', sub: 'Cortar, encuadre, velocidad, audio', icon: 'video' },
+  { kind: 'image', title: 'Foto', sub: 'Recortar, proporción, girar', icon: 'image' },
+  { kind: 'audio', title: 'Audio', sub: 'Cortar, volumen, velocidad', icon: 'audio' },
+];
+
+export default function Home({ onPick }: { onPick: (k: Kind) => void }) {
+  return (
+    <View style={st.root}>
+      <View style={st.top}>
+        <Logo size={64} />
+        <Text style={st.brand}>Ghost</Text>
+        <Text style={st.hint}>¿Qué quieres editar?</Text>
+      </View>
+      <View style={{ gap: 12 }}>
+        {cards.map((c) => (
+          <Pressable key={c.kind} onPress={() => onPick(c.kind)} style={({ pressed }) => [st.card, pressed && { opacity: 0.7 }]}>
+            <View style={st.icon}>
+              <Icon name={c.icon} size={26} color={C.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={st.title}>{c.title}</Text>
+              <Text style={st.sub}>{c.sub}</Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={st.ver}>v{currentBundleVersion}</Text>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  root: { flex: 1, padding: 20, justifyContent: 'center', gap: 32 },
+  top: { alignItems: 'center', gap: 8 },
+  brand: { color: C.text, fontSize: 30, fontWeight: '800', letterSpacing: 1 },
+  hint: { color: C.dim, fontSize: 15 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 16, padding: 18, borderRadius: 18, backgroundColor: C.panel },
+  icon: { width: 52, height: 52, borderRadius: 14, backgroundColor: C.accentDim, alignItems: 'center', justifyContent: 'center' },
+  title: { color: C.text, fontSize: 18, fontWeight: '700' },
+  sub: { color: C.dim, marginTop: 2 },
+  ver: { color: C.line, textAlign: 'center', fontSize: 12 },
+});

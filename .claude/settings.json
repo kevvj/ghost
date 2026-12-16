@@ -1,5 +1,14 @@
 {
   "enabledPlugins": {
     "expo@claude-plugins-official": true
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "graphify update . >/dev/null 2>&1 || true", "async": true, "timeout": 120 }
+        ]
+      }
+    ]
   }
 }
