@@ -55,8 +55,14 @@ jobs:
             NEED_APK=false; APK_VERSION=$PREV_APK
           fi
           # Mensajes de todos los commits de este push ([minor]/[major] deciden la versión).
-          MSGS=$(git log --format=%B "${{ github.event.before }}..HEAD" 2>/dev/null || git log -1 --format=%B)
-          VERSION=$(node scripts/next-version.js "$(node -p "require('./prev.json').version || ''")" "$MSGS")
+          # Commits desde la última release publicada (aunque se junten varios pushes en una compilación).
+          PREV_VERSION=$(node -p "require('./prev.json').version || ''")
+          if [ -n "$PREV_VERSION" ] && git rev-parse -q --verify "refs/tags/v$PREV_VERSION" >/dev/null; then
+            MSGS=$(git log --format=%B "v$PREV_VERSION..HEAD")
+          else
+            MSGS=$(git log --format=%B "${{ github.event.before }}..HEAD" 2>/dev/null || git log -1 --format=%B)
+          fi
+          VERSION=$(node scripts/next-version.js "$PREV_VERSION" "$MSGS")
           echo "RUNTIME=$RUNTIME" >> $GITHUB_ENV
           echo "APK_VERSION=$APK_VERSION" >> $GITHUB_ENV
           echo "PREV_APK_URL=$PREV_APK_URL" >> $GITHUB_ENV
