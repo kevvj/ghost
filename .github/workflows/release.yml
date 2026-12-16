@@ -6,7 +6,7 @@ name: Publicar actualización
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', '.gitignore', 'servidor/**']
+    paths-ignore: ['**.md', '.gitignore', 'servidor/**', '.github/**']
   workflow_dispatch:
     inputs:
       force_apk:
