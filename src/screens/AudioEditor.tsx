@@ -5,29 +5,37 @@ import { Ghost } from '../../modules/ghost-native/src';
 import { Icon } from '../components/Icon';
 import TrimBar from '../components/TrimBar';
 import { Btn, Chip, Chips, Header, s as ui } from '../components/ui';
-import { outPath, Picked } from '../media';
+import { outPath } from '../media';
+import { Project, saveEdits } from '../projects';
 import { C } from '../theme';
 import { useExporter } from '../useExporter';
 
 const VOLUMES = [0.5, 1, 1.5, 2];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function AudioEditor({ file, onBack }: { file: Picked; onBack: () => void }) {
+export default function AudioEditor({ project, onBack }: { project: Project; onBack: () => void }) {
+  const file = project.file;
+  const e = project.edits;
   const player = useAudioPlayer(file.uri, { updateInterval: 100 });
   const status = useAudioPlayerStatus(player);
   const [dur, setDur] = useState(0);
-  const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [speed, setSpeed] = useState(1);
+  const [start, setStart] = useState<number>(e.start ?? 0);
+  const [end, setEnd] = useState<number>(e.end ?? 0);
+  const [volume, setVolume] = useState<number>(e.volume ?? 1);
+  const [speed, setSpeed] = useState<number>(e.speed ?? 1);
+
+  useEffect(() => {
+    const t = setTimeout(() => saveEdits(project.id, { start, end, volume, speed }), 400);
+    return () => clearTimeout(t);
+  }, [start, end, volume, speed]);
   const exporter = useExporter();
 
   useEffect(() => {
-    Ghost?.getInfo(file.uri).then((i) => { setDur(i.durationMs); setEnd(i.durationMs); }).catch(() => {});
+    Ghost?.getInfo(file.uri).then((i) => { setDur(i.durationMs); setEnd((x) => x || i.durationMs); }).catch(() => {});
   }, [file.uri]);
 
   useEffect(() => {
-    if (!dur && status.duration) { setDur(status.duration * 1000); setEnd(status.duration * 1000); }
+    if (!dur && status.duration) { setDur(status.duration * 1000); setEnd((x) => x || status.duration * 1000); }
     const ms = status.currentTime * 1000;
     if (status.playing && end > 0 && ms >= end - 40) player.seekTo(start / 1000);
   }, [status.currentTime, status.duration]);

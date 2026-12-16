@@ -119,6 +119,26 @@ class GhostModule : Module() {
       }
     }
 
+    // Miniatura JPEG de un fotograma (para la lista de proyectos recientes).
+    AsyncFunction("thumbnail") { uri: String, timeMs: Double, output: String ->
+      val r = MediaMetadataRetriever()
+      try {
+        r.setDataSource(ctx, Uri.parse(uri))
+        val us = (timeMs * 1000).toLong()
+        val bmp = (if (android.os.Build.VERSION.SDK_INT >= 27)
+          r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 360)
+        else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC))
+          ?: throw ExportFailed("Sin fotograma")
+        val out = File(Uri.parse(output).path ?: output)
+        out.parentFile?.mkdirs()
+        out.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+        bmp.recycle()
+        Uri.fromFile(out).toString()
+      } finally {
+        r.release()
+      }
+    }
+
     AsyncFunction("cancel") {
       transformer?.cancel()
       transformer = null

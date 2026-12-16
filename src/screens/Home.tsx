@@ -1,4 +1,6 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Recents from '../components/Recents';
+import type { Project } from '../projects';
 import { Icon, Logo } from '../components/Icon';
 import { C } from '../theme';
 import { appVersion } from '../update';
@@ -13,9 +15,9 @@ const cards: { kind: Action; title: string; sub: string; icon: 'video' | 'image'
   { kind: 'audio', title: 'Audio', sub: 'Cortar, volumen, velocidad', icon: 'audio' },
 ];
 
-export default function Home({ onPick }: { onPick: (k: Action) => void }) {
+export default function Home({ onPick, onOpen }: { onPick: (k: Action) => void; onOpen: (p: Project) => void }) {
   return (
-    <View style={st.root}>
+    <ScrollView contentContainerStyle={st.root}>
       <View style={st.top}>
         <Logo size={64} />
         <Text style={st.brand}>Ghost</Text>
@@ -34,13 +36,14 @@ export default function Home({ onPick }: { onPick: (k: Action) => void }) {
           </Pressable>
         ))}
       </View>
+      <Recents onOpen={onOpen} />
       <Text style={st.ver}>v{appVersion}</Text>
-    </View>
+    </ScrollView>
   );
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, padding: 20, justifyContent: 'center', gap: 32 },
+  root: { flexGrow: 1, padding: 20, justifyContent: 'center', gap: 28 },
   top: { alignItems: 'center', gap: 8 },
   brand: { color: C.text, fontSize: 30, fontWeight: '800', letterSpacing: 1 },
   hint: { color: C.dim, fontSize: 15 },

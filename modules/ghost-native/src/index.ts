@@ -33,6 +33,7 @@ type Native = {
   installApk(path: string): Promise<void>;
   installError(): string | null;
   getInfo(uri: string): Promise<MediaInfo>;
+  thumbnail(uri: string, timeMs: number, output: string): Promise<string>;
   exportMedia(o: ExportOptions): Promise<string>;
   cancel(): Promise<void>;
   addListener(event: 'onProgress', cb: (e: { progress: number }) => void): EventSubscription;

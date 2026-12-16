@@ -5,7 +5,7 @@ import type { CropRect } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Icon } from '../components/Icon';
 import { Btn, Chip, Chips, Header, Tabs } from '../components/ui';
-import { Picked } from '../media';
+import { Project, saveEdits } from '../projects';
 import { ASPECTS, C } from '../theme';
 import { useExporter } from '../useExporter';
 
@@ -23,17 +23,24 @@ const TABS = [
   { key: 'size', label: 'Tamaño', icon: 'hd' },
 ];
 
-export default function ImageEditor({ file, onBack }: { file: Picked; onBack: () => void }) {
+export default function ImageEditor({ project, onBack }: { project: Project; onBack: () => void }) {
+  const file = project.file;
+  const e = project.edits;
   const [img, setImg] = useState({ w: file.width || 1, h: file.height || 1 });
   const [tab, setTab] = useState('crop');
-  const [aspectIdx, setAspectIdx] = useState(0);
-  const [crop, setCrop] = useState<CropRect>(FULL);
-  const [cropEditing, setCropEditing] = useState(true);
+  const [aspectIdx, setAspectIdx] = useState<number>(e.aspectIdx ?? 0);
+  const [crop, setCrop] = useState<CropRect>(e.crop ?? FULL);
+  const [cropEditing, setCropEditing] = useState(isFull(e.crop ?? FULL));
   const [applied, setApplied] = useState(false);
-  const [rotation, setRotation] = useState(0);
-  const [flipH, setFlipH] = useState(false);
-  const [flipV, setFlipV] = useState(false);
-  const [size, setSize] = useState(0);
+  const [rotation, setRotation] = useState<number>(e.rotation ?? 0);
+  const [flipH, setFlipH] = useState<boolean>(e.flipH ?? false);
+  const [flipV, setFlipV] = useState<boolean>(e.flipV ?? false);
+  const [size, setSize] = useState<number>(e.size ?? 0);
+
+  useEffect(() => {
+    const t = setTimeout(() => saveEdits(project.id, { aspectIdx, crop, rotation, flipH, flipV, size }), 400);
+    return () => clearTimeout(t);
+  }, [aspectIdx, crop, rotation, flipH, flipV, size]);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const exporter = useExporter();
 

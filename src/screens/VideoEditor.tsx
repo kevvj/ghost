@@ -1,7 +1,7 @@
 import { useEvent, useEventListener } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
@@ -9,6 +9,7 @@ import { Icon } from '../components/Icon';
 import TrimBar from '../components/TrimBar';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
 import { outPath, Picked, pickAudio } from '../media';
+import { Project, refreshThumb, saveEdits } from '../projects';
 import { ASPECTS, C, fmtTime } from '../theme';
 import { useExporter } from '../useExporter';
 
@@ -155,32 +156,50 @@ const Preview = memo(function Preview(p: PreviewProps) {
   );
 });
 
-export default function VideoEditor({ file, onBack }: { file: Picked; onBack: () => void }) {
+export default function VideoEditor({ project, onBack }: { project: Project; onBack: () => void }) {
+  const file = project.file;
+  const e = project.edits;
   const player = useVideoPlayer(file.uri, (p) => {
     p.timeUpdateEventInterval = 0.1;
+    if (e.start) p.currentTime = e.start / 1000;
     p.play();
   });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
 
   const [media, setMedia] = useState<Media>({ w: file.width || 1080, h: file.height || 1920, dur: 0, hasAudio: true });
   const [tab, setTab] = useState('trim');
-  const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(0);
-  const [aspectIdx, setAspectIdx] = useState(0);
-  const [borders, setBorders] = useState(false);
-  const [crop, setCrop] = useState<CropRect>(FULL);
-  const [cropEditing, setCropEditing] = useState(true);
+  // Todo arranca como se dejó la última vez.
+  const [start, setStart] = useState<number>(e.start ?? 0);
+  const [end, setEnd] = useState<number>(e.end ?? 0);
+  const [aspectIdx, setAspectIdx] = useState<number>(e.aspectIdx ?? 0);
+  const [borders, setBorders] = useState<boolean>(e.borders ?? false);
+  const [crop, setCrop] = useState<CropRect>(e.crop ?? FULL);
+  const [cropEditing, setCropEditing] = useState(isFull(e.crop ?? FULL) && !e.borders);
   const [applied, setApplied] = useState(false);
-  const [rotation, setRotation] = useState(0);
-  const [flipH, setFlipH] = useState(false);
-  const [flipV, setFlipV] = useState(false);
-  const [speed, setSpeed] = useState(1);
-  const [volume, setVolume] = useState(1);
-  const [music, setMusic] = useState<Picked | null>(null);
-  const [musicVol, setMusicVol] = useState(0.8);
+  const [rotation, setRotation] = useState<number>(e.rotation ?? 0);
+  const [flipH, setFlipH] = useState<boolean>(e.flipH ?? false);
+  const [flipV, setFlipV] = useState<boolean>(e.flipV ?? false);
+  const [speed, setSpeed] = useState<number>(e.speed ?? 1);
+  const [volume, setVolume] = useState<number>(e.volume ?? 1);
+  const [music, setMusic] = useState<Picked | null>(e.music ?? null);
+  const [musicVol, setMusicVol] = useState<number>(e.musicVol ?? 0.8);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [sheet, setSheet] = useState(false);
-  const [quality, setQuality] = useState(1080);
+  const [quality, setQuality] = useState<number>(e.quality ?? 1080);
+
+  // Guardado automático de todo lo que se hace.
+  useEffect(() => {
+    const t = setTimeout(
+      () => saveEdits(project.id, { start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality }),
+      400
+    );
+    return () => clearTimeout(t);
+  }, [start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality]);
+
+  // Al salir, la miniatura muestra el inicio del corte.
+  const startRef = useRef(start);
+  startRef.current = start;
+  useEffect(() => () => void refreshThumb(project.id, startRef.current), []);
   const exporter = useExporter();
   const musicPlayer = useAudioPlayer(music?.uri ?? null);
 
@@ -189,7 +208,7 @@ export default function VideoEditor({ file, onBack }: { file: Picked; onBack: ()
     Ghost?.getInfo(file.uri)
       .then((i) => {
         setMedia({ w: i.width || 1080, h: i.height || 1920, dur: i.durationMs, hasAudio: i.hasAudio });
-        setEnd(i.durationMs);
+        setEnd((x) => x || i.durationMs);
       })
       .catch(() => {});
   }, [file.uri]);

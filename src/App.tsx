@@ -8,6 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Boot from './Boot';
 import { findUrl } from './links';
 import { pickAudio, pickImage, Picked, pickVideo } from './media';
+import { createProject, Project } from './projects';
 import AudioEditor from './screens/AudioEditor';
 import Home, { Action, Kind } from './screens/Home';
 import ImageEditor from './screens/ImageEditor';
@@ -17,12 +18,15 @@ import { C } from './theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-type Screen = { name: 'boot' } | { name: 'home' } | { name: 'link'; url?: string } | { name: Kind; file: Picked };
+type Screen = { name: 'boot' } | { name: 'home' } | { name: 'link'; url?: string } | { name: Kind; project: Project };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ name: 'boot' });
   const home = () => setScreen({ name: 'home' });
   const share = useIncomingShare();
+  // Todo lo que se abre queda como proyecto reciente.
+  const open = async (kind: Kind, file: Picked) => setScreen({ name: kind, project: await createProject(kind, file) });
+  const reopen = (p: Project) => setScreen({ name: p.kind, project: p });
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -50,8 +54,8 @@ export default function App() {
       const ext = (r.originalName?.split('.').pop() || (r.contentType === 'image' ? 'jpg' : r.contentType === 'audio' ? 'm4a' : 'mp4')).toLowerCase();
       const dest = new File(Paths.cache, `ghost-share-${Date.now()}.${ext}`);
       try {
-        new File(r.contentUri).copy(dest);
-        setScreen({ name: r.contentType, file: { uri: dest.uri, name: r.originalName ?? 'compartido' } });
+        new File(r.contentUri).copySync(dest);
+        open(r.contentType, { uri: dest.uri, name: r.originalName ?? 'compartido' });
       } catch {}
       share.clearSharedPayloads();
     }
@@ -60,7 +64,7 @@ export default function App() {
   const pick = async (k: Action) => {
     if (k === 'link') return setScreen({ name: 'link' });
     const f = await (k === 'video' ? pickVideo() : k === 'image' ? pickImage() : pickAudio());
-    if (f) setScreen({ name: k, file: f });
+    if (f) open(k, f);
   };
 
   return (
@@ -68,18 +72,18 @@ export default function App() {
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <StatusBar style="light" />
         {screen.name === 'boot' && <Boot onReady={home} />}
-        {screen.name === 'home' && <Home onPick={pick} />}
+        {screen.name === 'home' && <Home onPick={pick} onOpen={reopen} />}
         {screen.name === 'link' && (
           <LinkScreen
             key={screen.url ?? 'manual'}
             initialUrl={screen.url}
             onBack={home}
-            onOpen={(kind, uri) => setScreen({ name: kind, file: { uri, name: 'link' } })}
+            onOpen={(kind, uri) => open(kind, { uri, name: 'link' })}
           />
         )}
-        {screen.name === 'video' && <VideoEditor file={screen.file} onBack={home} />}
-        {screen.name === 'image' && <ImageEditor file={screen.file} onBack={home} />}
-        {screen.name === 'audio' && <AudioEditor file={screen.file} onBack={home} />}
+        {screen.name === 'video' && <VideoEditor key={screen.project.id} project={screen.project} onBack={home} />}
+        {screen.name === 'image' && <ImageEditor key={screen.project.id} project={screen.project} onBack={home} />}
+        {screen.name === 'audio' && <AudioEditor key={screen.project.id} project={screen.project} onBack={home} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );

@@ -63,7 +63,7 @@ export async function downloadApk(m: Manifest, onProgress: (p: number) => void):
   if (!dest.exists) {
     const part = new File(Paths.cache, `ghost-${m.apkVersion}.part`);
     await File.downloadFileAsync(m.apkUrl, part, { idempotent: true, onProgress: progressOf(onProgress) });
-    part.move(dest);
+    part.moveSync(dest);
   }
   onProgress(1);
   return dest.uri;
