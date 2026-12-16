@@ -46,3 +46,5 @@ out/
 prev.json
 CLAUDE.md
 graphify-out/
+modules/*/android/build/
+modules/*/android/.cxx/

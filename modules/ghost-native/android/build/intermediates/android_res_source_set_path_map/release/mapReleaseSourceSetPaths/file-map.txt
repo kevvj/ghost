@@ -1,9 +1,0 @@
-app.ghost.nativekit.ghost-native-pngs-0 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\generated\res\pngs\release
-app.ghost.nativekit.ghost-native-updated_navigation_xml-1 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\generated\updated_navigation_xml\release
-app.ghost.nativekit.ghost-native-mergeReleaseResources-2 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
-app.ghost.nativekit.ghost-native-mergeReleaseResources-3 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
-app.ghost.nativekit.ghost-native-release-4 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\intermediates\merged_res\release\mergeReleaseResources
-app.ghost.nativekit.ghost-native-release-5 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\build\intermediates\packaged_res\release\packageReleaseResources
-app.ghost.nativekit.ghost-native-main-6 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\src\main\res
-app.ghost.nativekit.ghost-native-release-7 C:\Users\kxd\Desktop\claude\proyectos\ghost\modules\ghost-native\android\src\release\res
-gradleHome-0 C:\Users\kxd\.gradle

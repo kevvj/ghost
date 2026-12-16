@@ -10,6 +10,7 @@ function walk(p, out) {
   const full = path.join(root, p);
   if (!fs.existsSync(full)) return;
   if (fs.statSync(full).isDirectory()) {
+    if (/(^|[\/])(build|\.cxx)$/.test(p)) return;
     for (const f of fs.readdirSync(full).sort()) walk(path.join(p, f), out);
   } else out.push(p.replace(/\\/g, '/'));
 }
