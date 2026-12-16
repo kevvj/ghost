@@ -71,8 +71,28 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # ---- Cachés: así cada APK no compila todo desde cero ----
       - uses: gradle/actions/setup-gradle@v5
         if: steps.plan.outputs.need_apk == 'true'
+        with:
+          cache-cleanup: on-success
+
+      - name: Caché de NDK y CMake
+        if: steps.plan.outputs.need_apk == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/cmake
+          key: android-ndk-cmake-${{ hashFiles('package-lock.json') }}
+          restore-keys: android-ndk-cmake-
+
+      - name: Caché de C++ (ccache)
+        if: steps.plan.outputs.need_apk == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-android
+          max-size: 2G
 
       - name: Compilar APK
         if: steps.plan.outputs.need_apk == 'true'
@@ -81,13 +101,19 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          # CMake usa ccache para el código C++ de React Native.
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: 'true'
+          CCACHE_SLOPPINESS: file_macro,time_macros,include_file_mtime,include_file_ctime
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Falta el secret KEYSTORE_BASE64"; exit 1; fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           npx expo prebuild --platform android --clean --no-install
           cd android
-          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+          ./gradlew assembleRelease --no-daemon --build-cache -PreactNativeArchitectures=arm64-v8a
           mkdir -p ../out
           cp app/build/outputs/apk/release/app-release.apk ../out/ghost.apk
 
