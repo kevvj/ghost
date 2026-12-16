@@ -224,6 +224,8 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     player.playbackRate = speed;
     player.volume = Math.min(1, volume);
     player.muted = volume === 0;
+    // Más de 100%: lo sube el módulo nativo (el reproductor solo llega a 1.0).
+    Ghost?.setPreviewGain?.(player, volume).catch(() => {});
   }, [speed, volume]);
 
   useEffect(() => {

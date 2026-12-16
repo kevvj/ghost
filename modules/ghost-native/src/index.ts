@@ -29,6 +29,7 @@ type Native = {
   installBundle(path: string, bundleVersion: number, forApk?: number | null): Promise<void>;
   clearBundle(): void;
   canInstall(): boolean;
+  setPreviewGain(player: object, gain: number): Promise<void>;
   clearUpdateNotice(): void;
   openInstallPermission(): void;
   installApk(path: string): Promise<void>;

@@ -42,6 +42,7 @@ export default function AudioEditor({ project, onBack }: { project: Project; onB
 
   useEffect(() => {
     player.volume = Math.min(1, volume);
+    Ghost?.setPreviewGain?.(player, volume).catch(() => {});
     player.setPlaybackRate(speed);
   }, [volume, speed]);
 
