@@ -6,6 +6,7 @@ import { Ghost } from '../modules/ghost-native/src';
 import buildInfo from './build-info.json';
 
 export type Manifest = {
+  version?: string;
   runtime: string;
   apkVersion: number;
   apkUrl: string;
@@ -18,7 +19,9 @@ export type Plan = { kind: 'none' } | { kind: 'bundle'; m: Manifest } | { kind: 
 
 const repo: string = Constants.expoConfig?.extra?.updateRepo ?? '';
 
-export const currentBundleVersion = (buildInfo as { bundleVersion: number }).bundleVersion;
+const info = buildInfo as { bundleVersion: number; version?: string };
+export const currentBundleVersion = info.bundleVersion;
+export const appVersion = info.version ?? 'dev';
 
 async function fetchManifest(timeoutMs = 8000): Promise<Manifest | null> {
   const ctrl = new AbortController();

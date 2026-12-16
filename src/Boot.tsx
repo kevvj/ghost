@@ -23,12 +23,14 @@ export default function Boot({ onReady }: { onReady: () => void }) {
       const plan = await checkForUpdate();
       if (plan.kind === 'none') return onReady();
       if (plan.kind === 'bundle') {
-        setSt({ step: 'downloading', label: 'Actualizando…', p: 0 });
-        await applyBundle(plan.m, (p) => setSt({ step: 'downloading', label: 'Actualizando…', p }));
+        const label = `Actualizando a v${plan.m.version ?? ''}…`;
+        setSt({ step: 'downloading', label, p: 0 });
+        await applyBundle(plan.m, (p) => setSt({ step: 'downloading', label, p }));
         return;
       }
-      setSt({ step: 'downloading', label: 'Descargando nueva versión…', p: 0 });
-      const uri = await downloadApk(plan.m, (p) => setSt({ step: 'downloading', label: 'Descargando nueva versión…', p }));
+      const label = `Descargando v${plan.m.version ?? ''}…`;
+      setSt({ step: 'downloading', label, p: 0 });
+      const uri = await downloadApk(plan.m, (p) => setSt({ step: 'downloading', label, p }));
       setSt({ step: 'install', uri, m: plan.m });
       await installApk(uri);
     } catch (e: any) {

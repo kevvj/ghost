@@ -29,9 +29,9 @@ jobs:
       BUILD: ${{ github.run_number }}
       REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -51,24 +51,27 @@ jobs:
           else
             NEED_APK=false; APK_VERSION=$PREV_APK
           fi
+          VERSION=$(node scripts/next-version.js "$(node -p "require('./prev.json').version || ''")" "$NEED_APK")
           echo "RUNTIME=$RUNTIME" >> $GITHUB_ENV
           echo "APK_VERSION=$APK_VERSION" >> $GITHUB_ENV
           echo "PREV_APK_URL=$PREV_APK_URL" >> $GITHUB_ENV
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "APP_VERSION=$VERSION" >> $GITHUB_ENV
           echo "need_apk=$NEED_APK" >> $GITHUB_OUTPUT
-          echo "Runtime $RUNTIME (antes: $PREV_RUNTIME) -> APK nuevo: $NEED_APK"
+          echo "Versión $VERSION · Runtime $RUNTIME (antes: $PREV_RUNTIME) -> APK nuevo: $NEED_APK"
 
       - name: Versión del bundle
         run: |
-          echo "{ \"bundleVersion\": $BUILD }" > src/build-info.json
+          echo "{ \"bundleVersion\": $BUILD, \"version\": \"$VERSION\" }" > src/build-info.json
 
       # ---------- APK (solo si cambió algo nativo) ----------
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: steps.plan.outputs.need_apk == 'true'
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         if: steps.plan.outputs.need_apk == 'true'
 
       - name: Compilar APK
@@ -105,11 +108,12 @@ jobs:
 
       - name: Manifiesto
         run: |
-          BASE="https://github.com/$REPO/releases/download/v$BUILD"
+          BASE="https://github.com/$REPO/releases/download/v$VERSION"
           APK_URL="$BASE/ghost.apk"  # el APK siempre va adjunto a esta release
           node -e "
             const fs = require('fs');
             fs.writeFileSync('out/update.json', JSON.stringify({
+              version: process.env.VERSION,
               runtime: process.env.RUNTIME,
               apkVersion: Number(process.env.APK_VERSION),
               apkUrl: '$APK_URL',
@@ -123,11 +127,11 @@ jobs:
 
       - name: Publicar release
         run: |
-          gh release create "v$BUILD" out/ghost.apk out/index.android.bundle out/update.json \
-            --title "Ghost v$BUILD" --notes "$(git log -1 --pretty=%B)" --latest
+          gh release create "v$VERSION" out/ghost.apk out/index.android.bundle out/update.json \
+            --title "Ghost v$VERSION" --notes "$(git log -1 --pretty=%B)" --latest
 
-      - name: Borrar releases viejas (deja 8)
+      - name: Borrar las releases anteriores (queda solo la última)
         run: |
-          gh release list --limit 100 --json tagName --jq '.[8:][].tagName' | while read -r tag; do
-            gh release delete "$tag" --yes --cleanup-tag || true
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
+            [ "$tag" = "v$VERSION" ] || gh release delete "$tag" --yes --cleanup-tag || true
           done

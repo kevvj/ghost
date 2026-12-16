@@ -5,7 +5,7 @@ module.exports = {
   expo: {
     name: 'Ghost',
     slug: 'ghost',
-    version: `1.0.${apkVersion}`,
+    version: process.env.APP_VERSION || require('./package.json').version,
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'dark',

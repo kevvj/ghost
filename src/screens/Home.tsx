@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon, Logo } from '../components/Icon';
 import { C } from '../theme';
-import { currentBundleVersion } from '../update';
+import { appVersion } from '../update';
 
 export type Kind = 'video' | 'image' | 'audio';
 
@@ -32,7 +32,7 @@ export default function Home({ onPick }: { onPick: (k: Kind) => void }) {
           </Pressable>
         ))}
       </View>
-      <Text style={st.ver}>v{currentBundleVersion}</Text>
+      <Text style={st.ver}>v{appVersion}</Text>
     </View>
   );
 }
