@@ -9,7 +9,7 @@ services:
       PORT: "8200"
       MAX_MB: "300"
     tmpfs:
-      - /tmp:size=1500m
+      - /tmp:size=1500m,exec
     mem_limit: 1g
     # Prioridad baja: el bot de WhatsApp y las otras apps van primero.
     cpu_shares: 256
