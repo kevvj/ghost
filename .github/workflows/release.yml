@@ -164,7 +164,7 @@ jobs:
 
       - name: Publicar release
         run: |
-          gh release create "v$VERSION" out/ghost.apk out/index.android.bundle out/update.json \
+          gh release create "v$VERSION" out/ghost.apk out/index.android.bundle out/update.json --target "$GITHUB_SHA" \
             --title "Ghost v$VERSION" --notes "$(git log -1 --pretty=%B)" --latest
 
       - name: Borrar las releases anteriores (queda solo la última)
