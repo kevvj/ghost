@@ -13,7 +13,10 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Crop
+import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.SpeedChangeEffect
@@ -64,6 +67,11 @@ class ExportOptions : Record {
   @Field var maxShortSide: Int = 1080
   @Field var musicUri: String? = null
   @Field var musicVolume: Double = 0.8
+  /** Lugar del video dentro del lienzo (0..1). Null = ajustado y centrado. */
+  @Field var place: CropRect? = null
+  /** Color del lienzo alrededor del video (vacío = negro). */
+  @Field var bg: String = ""
+  @Field var layers: List<LayerData> = emptyList()
 }
 
 private class ExportFailed(msg: String) : CodedException(msg)
@@ -145,6 +153,8 @@ class GhostModule : Module() {
     AsyncFunction("setPreviewGain") { p: expo.modules.kotlin.sharedobjects.SharedObject, gain: Double ->
       Boost.exoOf(p)?.let { Boost.apply(it, gain) }
     }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("composeImage") { o: ComposeOptions -> Layers.composeImage(o) }
 
     AsyncFunction("cancel") {
       transformer?.cancel()
@@ -234,7 +244,34 @@ class GhostModule : Module() {
         outW *= s; outH *= s
       }
       val even = { v: Double -> max(2, (v / 2).roundToInt() * 2) }
-      video += Presentation.createForWidthAndHeight(even(outW), even(outH), Presentation.LAYOUT_SCALE_TO_FIT)
+      val fw = even(outW)
+      val fh = even(outH)
+      video += Presentation.createForWidthAndHeight(fw, fh, Presentation.LAYOUT_SCALE_TO_FIT)
+
+      // Mover/achicar el video dentro del lienzo.
+      val ca = w / h
+      val fa = fw.toDouble() / fh
+      val fitW = if (ca > fa) 1.0 else ca / fa
+      val pl = o.place
+      if (pl != null) {
+        val sc = (pl.w / fitW).toFloat()
+        val tx = ((pl.x + pl.w / 2) * 2 - 1).toFloat()
+        val ty = (1 - (pl.y + pl.h / 2) * 2).toFloat()
+        if (kotlin.math.abs(sc - 1f) > 0.002f || kotlin.math.abs(tx) > 0.002f || kotlin.math.abs(ty) > 0.002f) {
+          val m = android.graphics.Matrix().apply { postScale(sc, sc); postTranslate(tx, ty) }
+          video += MatrixTransformation { _ -> m }
+        }
+      }
+
+      // Fondo de color y capas (texto, figuras) como una imagen encima.
+      val bgColor = if (o.bg.equals("#000000", true)) "" else o.bg
+      if (o.layers.isNotEmpty() || (pl != null && bgColor.isNotEmpty())) {
+        val bmp = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        if (pl != null) Layers.drawBackgroundAround(c, fw, fh, pl, bgColor)
+        Layers.draw(c, fw, o.layers)
+        video += OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(bmp)))
+      }
     }
 
     // Silenciar el original pero conservar la música: ganancia 0 en vez de quitar la pista.

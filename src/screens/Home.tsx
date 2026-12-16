@@ -10,8 +10,8 @@ export type Action = Kind | 'link';
 
 const cards: { kind: Action; title: string; sub: string; icon: 'video' | 'image' | 'audio' | 'link' }[] = [
   { kind: 'link', title: 'Desde un link', sub: 'TikTok, Instagram, YouTube, X…', icon: 'link' },
-  { kind: 'video', title: 'Video', sub: 'Cortar, encuadre, velocidad, audio', icon: 'video' },
-  { kind: 'image', title: 'Foto', sub: 'Recortar, proporción, girar', icon: 'image' },
+  { kind: 'video', title: 'Video', sub: 'Cortar, encuadre, texto, audio', icon: 'video' },
+  { kind: 'image', title: 'Foto', sub: 'Recortar, texto, figuras, lienzo', icon: 'image' },
   { kind: 'audio', title: 'Audio', sub: 'Cortar, volumen, velocidad', icon: 'audio' },
 ];
 
@@ -23,6 +23,7 @@ export default function Home({ onPick, onOpen }: { onPick: (k: Action) => void; 
         <Text style={st.brand}>Ghost</Text>
         <Text style={st.hint}>¿Qué quieres editar?</Text>
       </View>
+      <Recents onOpen={onOpen} />
       <View style={{ gap: 12 }}>
         {cards.map((c) => (
           <Pressable key={c.kind} onPress={() => onPick(c.kind)} style={({ pressed }) => [st.card, pressed && { opacity: 0.7 }]}>
@@ -36,7 +37,6 @@ export default function Home({ onPick, onOpen }: { onPick: (k: Action) => void; 
           </Pressable>
         ))}
       </View>
-      <Recents onOpen={onOpen} />
       <Text style={st.ver}>v{appVersion}</Text>
     </ScrollView>
   );

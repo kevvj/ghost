@@ -2,6 +2,8 @@ import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 export type CropRect = { x: number; y: number; w: number; h: number };
 
+export type NativeLayer = { kind: string; cx: number; cy: number; rot: number; path: string; fill: boolean; color: string; sw: number; text: string; size: number; bg: string };
+
 export type ExportOptions = {
   uri: string;
   output: string;
@@ -19,6 +21,9 @@ export type ExportOptions = {
   maxShortSide?: number;
   musicUri?: string | null;
   musicVolume?: number;
+  place?: CropRect | null;
+  bg?: string;
+  layers?: NativeLayer[];
 };
 
 export type MediaInfo = { width: number; height: number; durationMs: number; hasAudio: boolean; hasVideo: boolean };
@@ -37,6 +42,7 @@ type Native = {
   getInfo(uri: string): Promise<MediaInfo>;
   thumbnail(uri: string, timeMs: number, output: string): Promise<string>;
   exportMedia(o: ExportOptions): Promise<string>;
+  composeImage(o: { uri: string; output: string; width: number; height: number; place?: CropRect | null; bg: string; layers: NativeLayer[]; png: boolean }): Promise<string>;
   cancel(): Promise<void>;
   addListener(event: 'onProgress', cb: (e: { progress: number }) => void): EventSubscription;
 };

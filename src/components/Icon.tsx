@@ -26,6 +26,7 @@ const paths: Record<string, string> = {
   play: '',
   pause: 'M8 5v14M16 5v14',
   link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
+  text: 'M5 6V4h14v2M12 4v16M9 20h6M16 13h5M18.5 10.5v5',
   hd: 'M3 6h18v12H3zM7 9v6M11 9v6M7 12h4M14 9v6h2a3 3 0 0 0 0-6z',
 };
 
@@ -47,7 +48,7 @@ export function Icon({ name, size = 22, color = '#fff' }: { name: keyof typeof p
 
 export function Logo({ size = 96 }: { size?: number }) {
   return (
-    <Svg width={size} height={size} viewBox="200 260 624 660">
+    <Svg width={size} height={size} viewBox="182 245 660 660">
       <Path fill="#fff" fillRule="evenodd" d={GHOST} />
     </Svg>
   );

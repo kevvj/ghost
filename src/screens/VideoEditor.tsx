@@ -1,11 +1,15 @@
 import { useEvent, useEventListener } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
-import { memo, useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
+import { Placer } from '../components/Frame';
 import { Icon } from '../components/Icon';
+import LayerCanvas from '../components/LayerCanvas';
+import LayerPanel from '../components/LayerPanel';
+import { fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
 import TrimBar from '../components/TrimBar';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
 import { outPath, Picked, pickAudio } from '../media';
@@ -17,6 +21,11 @@ const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
 const isFull = (c: CropRect) => c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999;
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const VOLUMES = [0, 0.5, 1, 1.5, 2];
+const ZOOMS = [1, 0.85, 0.7, 0.5];
+const BGS = [
+  { label: 'Negro', v: '#000000' },
+  { label: 'Blanco', v: '#FFFFFF' },
+];
 const QUALITIES = [
   { label: '720p', v: 720 },
   { label: '1080p', v: 1080 },
@@ -26,6 +35,7 @@ const QUALITIES = [
 const TABS = [
   { key: 'trim', label: 'Cortar', icon: 'trim' },
   { key: 'crop', label: 'Encuadre', icon: 'crop' },
+  { key: 'add', label: 'Añadir', icon: 'text' },
   { key: 'rotate', label: 'Girar', icon: 'rotate' },
   { key: 'speed', label: 'Velocidad', icon: 'speed' },
   { key: 'audio', label: 'Audio', icon: 'volume' },
@@ -84,77 +94,58 @@ function TrimPanel(props: { player: VideoPlayer; dur: number; start: number; end
 
 type PreviewProps = {
   player: VideoPlayer;
-  box: { w: number; h: number };
   media: Media;
+  g: Geom;
   crop: CropRect;
-  rotation: number;
+  cropAspect: number | null;
   flipH: boolean;
   flipV: boolean;
-  borders: boolean;
-  aspect: number | null;
-  editingCrop: boolean;
+  bg: string;
+  canvas: boolean;
+  canvasEditing: boolean;
+  onPlace: (p: Place) => void;
   onCrop: (r: CropRect) => void;
   onTap: () => void;
+  children?: ReactNode;
 };
 
-const Preview = memo(function Preview(p: PreviewProps) {
-  // En modo recorte se deja margen para que las agarraderas se puedan tocar bien.
-  const margin = p.editingCrop ? CROP_MARGIN * 2 : 0;
-  const c = p.editingCrop ? FULL : p.crop;
-  const cw = p.media.w * c.w;
-  const ch = p.media.h * c.h;
-  const rot = p.editingCrop ? 0 : p.rotation;
-  const turned = rot % 180 !== 0;
-  const ow = turned ? ch : cw;
-  const oh = turned ? cw : ch;
-  let fw = ow;
-  let fh = oh;
-  if (p.borders && p.aspect && !p.editingCrop) {
-    if (ow / oh > p.aspect) fh = ow / p.aspect;
-    else fw = oh * p.aspect;
-  }
-  const k = Math.min((p.box.w - margin) / fw, (p.box.h - margin) / fh);
-  if (!(k > 0)) return null;
-  const r90 = p.rotation % 180 !== 0;
+type Geom = { c: CropRect; cw: number; ch: number; rot: number; fwd: number; fhd: number; k2: number; eff: Place; editingCrop: boolean };
 
+function Preview(p: PreviewProps) {
+  const { g } = p;
   return (
-    <Pressable onPress={p.editingCrop ? undefined : p.onTap} disabled={p.editingCrop}>
-      <View style={{ width: fw * k, height: fh * k, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
-        <View
-          style={{
-            width: cw * k,
-            height: ch * k,
-            overflow: p.editingCrop ? 'visible' : 'hidden',
-            transform: [{ rotate: `${rot}deg` }, { scaleX: p.flipH && !p.editingCrop ? -1 : 1 }, { scaleY: p.flipV && !p.editingCrop ? -1 : 1 }],
-          }}
-        >
-          <VideoView
-            player={p.player}
-            nativeControls={false}
-            contentFit="fill"
-            surfaceType="textureView"
+    <Pressable onPress={g.editingCrop || p.canvasEditing ? undefined : p.onTap} disabled={g.editingCrop || p.canvasEditing}>
+      <View style={{ width: g.fwd, height: g.fhd, backgroundColor: p.canvas && p.bg ? p.bg : '#000', overflow: g.editingCrop ? 'visible' : 'hidden' }}>
+        <Placer place={g.eff} width={g.fwd} height={g.fhd} enabled={p.canvasEditing} onChange={p.onPlace}>
+          <View
             style={{
-              position: 'absolute',
-              left: -c.x * p.media.w * k,
-              top: -c.y * p.media.h * k,
-              width: p.media.w * k,
-              height: p.media.h * k,
+              width: g.cw * g.k2,
+              height: g.ch * g.k2,
+              overflow: g.editingCrop ? 'visible' : 'hidden',
+              transform: [{ rotate: `${g.rot}deg` }, { scaleX: p.flipH && !g.editingCrop ? -1 : 1 }, { scaleY: p.flipV && !g.editingCrop ? -1 : 1 }],
             }}
-          />
-          {p.editingCrop && (
-            <CropBox
-              width={p.media.w * k}
-              height={p.media.h * k}
-              rect={p.crop}
-              aspect={p.aspect ? (r90 ? 1 / p.aspect : p.aspect) : null}
-              onChange={p.onCrop}
+          >
+            <VideoView
+              player={p.player}
+              nativeControls={false}
+              contentFit="fill"
+              surfaceType="textureView"
+              style={{
+                position: 'absolute',
+                left: -g.c.x * p.media.w * g.k2,
+                top: -g.c.y * p.media.h * g.k2,
+                width: p.media.w * g.k2,
+                height: p.media.h * g.k2,
+              }}
             />
-          )}
-        </View>
+            {g.editingCrop && <CropBox width={p.media.w * g.k2} height={p.media.h * g.k2} rect={p.crop} aspect={p.cropAspect} onChange={p.onCrop} />}
+          </View>
+        </Placer>
+        {!g.editingCrop && p.children}
       </View>
     </Pressable>
   );
-});
+}
 
 export default function VideoEditor({ project, onBack }: { project: Project; onBack: () => void }) {
   const file = project.file;
@@ -186,15 +177,19 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [sheet, setSheet] = useState(false);
   const [quality, setQuality] = useState<number>(e.quality ?? 1080);
+  const [place, setPlace] = useState<Place | null>(e.place ?? null);
+  const [bg, setBg] = useState<string>(e.bg ?? '#000000');
+  const [layers, setLayers] = useState<Layer[]>(e.layers ?? []);
+  const [selected, setSelected] = useState<string | null>(null);
 
   // Guardado automático de todo lo que se hace.
   useEffect(() => {
     const t = setTimeout(
-      () => saveEdits(project.id, { start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality }),
+      () => saveEdits(project.id, { start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers }),
       400
     );
     return () => clearTimeout(t);
-  }, [start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality]);
+  }, [start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers]);
 
   // Al salir, la miniatura muestra el inicio del corte.
   const startRef = useRef(start);
@@ -242,6 +237,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const chooseAspect = (i: number, withBorders = borders) => {
     setAspectIdx(i);
     setCropEditing(true);
+    setPlace(null);
     const a = ASPECTS[i].value;
     // En modo recorte, el rectángulo se ajusta a la proporción final (teniendo en cuenta el giro).
     if (withBorders) setCrop(FULL);
@@ -251,6 +247,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const rotate = () => {
     const next = (rotation + 90) % 360;
     setRotation(next);
+    setPlace(null);
     const a = ASPECTS[aspectIdx].value;
     if (a && !borders) setCrop(fitRect(next % 180 ? 1 / a : a, media.w, media.h));
   };
@@ -258,6 +255,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const changeTab = (k: string) => {
     // Al entrar a Encuadre: si ya hay un recorte se muestra el resultado; si no, se edita.
     if (k === 'crop') setCropEditing(isFull(crop) && !borders);
+    if (k !== 'add') setSelected(null);
     setTab(k);
   };
 
@@ -289,10 +287,34 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
       maxShortSide: quality,
       musicUri: audioOnly ? null : music?.uri ?? null,
       musicVolume: musicVol,
+      place: borders ? g.eff : null,
+      bg: borders ? bg : '',
+      layers: layersForExport(layers),
     });
   };
 
   const editingCrop = tab === 'crop' && !borders && cropEditing;
+  const canvasEditing = tab === 'crop' && borders && cropEditing;
+
+  // Geometría: contenido (recortado y girado) -> lienzo -> pantalla.
+  const c = editingCrop || borders ? FULL : crop;
+  const cw = media.w * c.w;
+  const ch = media.h * c.h;
+  const rot = editingCrop ? 0 : rotation;
+  const ow = rot % 180 ? ch : cw;
+  const oh = rot % 180 ? cw : ch;
+  let fw = ow;
+  let fh = oh;
+  if (borders && aspect && !editingCrop) {
+    if (ow / oh > aspect) fh = ow / aspect;
+    else fw = oh * aspect;
+  }
+  const fit = fitPlace(ow / oh, fw / fh);
+  const eff = borders && !editingCrop ? place ?? fit : FULL_PLACE;
+  const zoom = eff.w / fit.w;
+  const margin = editingCrop ? CROP_MARGIN * 2 : 0;
+  const k = box.w ? Math.min((box.w - margin) / fw, (box.h - margin) / fh) : 0;
+  const g: Geom = { c, cw, ch, rot, fwd: fw * k, fhd: fh * k, k2: (eff.w * fw * k) / ow, eff, editingCrop };
 
   return (
     <View style={{ flex: 1 }}>
@@ -300,21 +322,33 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
       <Header title="Video" onBack={onBack} right={<Btn primary label="Exportar" onPress={() => setSheet(true)} />} />
 
       <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
-        {box.w > 0 && (
+        {k > 0 && (
           <Preview
             player={player}
-            box={box}
             media={media}
+            g={g}
             crop={crop}
-            rotation={rotation}
+            cropAspect={aspect ? (r90 ? 1 / aspect : aspect) : null}
             flipH={flipH}
             flipV={flipV}
-            borders={borders}
-            aspect={aspect}
-            editingCrop={editingCrop}
+            bg={bg}
+            canvas={borders}
+            canvasEditing={canvasEditing}
+            onPlace={setPlace}
             onCrop={setCrop}
             onTap={togglePlay}
-          />
+          >
+            <LayerCanvas
+              layers={layers}
+              width={g.fwd}
+              height={g.fhd}
+              interactive={tab === 'add'}
+              selected={selected}
+              onSelect={setSelected}
+              onChange={(l) => setLayers((ls) => ls.map((x) => (x.id === l.id ? l : x)))}
+              onDelete={(id) => { setLayers((ls) => ls.filter((x) => x.id !== id)); setSelected(null); }}
+            />
+          </Preview>
         )}
         {applied && (
           <View style={st.applied} pointerEvents="none">
@@ -350,26 +384,40 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
               </Chips>
               <Chips>
                 <Chip label="Recortar" active={!borders} onPress={() => { setBorders(false); chooseAspect(aspectIdx, false); }} />
-                <Chip label="Con bordes" active={borders} onPress={() => { setBorders(true); chooseAspect(aspectIdx, true); }} />
-                <Chip label="Restablecer" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); }} />
+                <Chip label="Ampliar lienzo" active={borders} onPress={() => { setBorders(true); chooseAspect(aspectIdx, true); }} />
+                <Chip label="Restablecer" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); setPlace(null); }} />
               </Chips>
+              {borders && (
+                <Chips>
+                  {ZOOMS.map((z) => (
+                    <Chip key={z} label={`${z * 100}%`} active={Math.abs(zoom - z) < 0.01} onPress={() => setPlace(fitPlace(ow / oh, fw / fh, z, { x: eff.x + eff.w / 2, y: eff.y + eff.h / 2 }))} />
+                  ))}
+                  <Chip label="Centrar" onPress={() => setPlace(fitPlace(ow / oh, fw / fh, zoom))} />
+                  {BGS.map((b) => (
+                    <Chip key={b.label} label={b.label} active={b.v === bg} onPress={() => setBg(b.v)} />
+                  ))}
+                </Chips>
+              )}
               <View style={st.row}>
+                {borders && <Text style={{ color: C.dim, alignSelf: 'center' }}>Arrastra el video para moverlo</Text>}
                 <Btn primary label="Confirmar" icon="check" onPress={confirmCrop} />
               </View>
             </View>
           ) : (
             <View style={{ gap: 12, alignItems: 'center' }}>
               <Text style={{ color: C.dim }}>
-                {isFull(crop) && !borders ? 'Sin recorte' : `Encuadre aplicado · ${ASPECTS[aspectIdx].label}${borders ? ' con bordes' : ''}`}
+                {isFull(crop) && !borders ? 'Sin recorte' : `Encuadre aplicado · ${ASPECTS[aspectIdx].label}${borders ? ' · lienzo' : ''}`}
               </Text>
               <View style={st.row}>
                 <Btn primary label="Editar recorte" icon="crop" onPress={() => setCropEditing(true)} />
                 {(!isFull(crop) || borders) && (
-                  <Btn label="Quitar" icon="close" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); setCropEditing(true); }} />
+                  <Btn label="Quitar" icon="close" onPress={() => { setBorders(false); setAspectIdx(0); setCrop(FULL); setPlace(null); setCropEditing(true); }} />
                 )}
               </View>
             </View>
           ))}
+
+        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} />}
 
         {tab === 'rotate' && (
           <View style={st.row}>
