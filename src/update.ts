@@ -104,5 +104,10 @@ export async function downloadApk(m: Manifest, onProgress: (p: number) => void):
 /** Instala encima sin pedir confirmar (Android 12+). Android cierra la app y la vuelve a abrir. */
 export const canInstall = () => Ghost?.canInstall() ?? false;
 export const askInstallPermission = () => Ghost?.openInstallPermission();
+/** Falta el permiso para reabrirse sola y aún no se pidió (solo se pide una vez). */
+export const needsReopenPermission = () => {
+  try { return !!Ghost?.canReopen && !Ghost.canReopen() && !Ghost.askedReopen(); } catch { return false; }
+};
+export const askReopenPermission = () => Ghost?.openReopenPermission();
 export const installApk = (uri: string) => Ghost!.installApk(uri);
 export const installError = () => Ghost?.installError() ?? null;

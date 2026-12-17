@@ -100,6 +100,9 @@ class GhostModule : Module() {
     Function("clearBundle") { Ota.clear(ctx) }
 
     Function("canInstall") { SelfUpdate.canInstall(ctx) }
+    Function("canReopen") { SelfUpdate.canReopen(ctx) }
+    Function("askedReopen") { SelfUpdate.askedReopen(ctx) }
+    Function("openReopenPermission") { SelfUpdate.openReopenPermission(ctx) }
     Function("clearUpdateNotice") { SelfUpdate.clearNotice(ctx) }
     Function("openInstallPermission") { SelfUpdate.openPermission(ctx) }
     Function("installError") { SelfUpdate.lastError }

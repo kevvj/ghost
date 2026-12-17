@@ -5,12 +5,13 @@ import * as SplashScreen from 'expo-splash-screen';
 import { Logo } from './components/Icon';
 import { Btn, s as ui } from './components/ui';
 import { C } from './theme';
-import { applyBundle, askInstallPermission, canInstall, checkForUpdate, downloadApk, installApk, installError, prepareBundleForApk } from './update';
+import { applyBundle, askInstallPermission, askReopenPermission, canInstall, needsReopenPermission, checkForUpdate, downloadApk, installApk, installError, prepareBundleForApk } from './update';
 
 type State =
   | { step: 'checking' }
   | { step: 'downloading'; label: string; p: number }
   | { step: 'permission'; uri: string; version: string }
+  | { step: 'reopen' }
   | { step: 'installing'; version: string }
   | { step: 'error'; msg: string };
 
@@ -25,6 +26,13 @@ export default function Boot({ onReady }: { onReady: () => void }) {
       // Solo la primera vez: Android pide "permitir de esta fuente".
       pendingApk.current = { uri, version };
       return setSt({ step: 'permission', uri, version });
+    }
+    if (needsReopenPermission()) {
+      // Solo la primera vez: sin "mostrar sobre otras apps" Android no deja que Ghost se reabra sola.
+      pendingApk.current = { uri, version };
+      setSt({ step: 'reopen' });
+      setTimeout(askReopenPermission, 1200);
+      return;
     }
     pendingApk.current = null;
     // Para avisar con una notificación si Android no deja reabrir la app sola (se pide una vez).
@@ -103,6 +111,9 @@ export default function Boot({ onReady }: { onReady: () => void }) {
             <Btn primary label="Dar permiso" onPress={askInstallPermission} />
             <Btn label="Ahora no" onPress={onReady} />
           </>
+        )}
+        {st.step === 'reopen' && (
+          <Text style={b.msg}>Activa "Mostrar sobre otras apps" para que Ghost se vuelva a abrir sola al actualizarse. Solo se pide esta vez; luego vuelve atrás.</Text>
         )}
         {st.step === 'installing' && (
           <>

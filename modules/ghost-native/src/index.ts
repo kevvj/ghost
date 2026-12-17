@@ -36,6 +36,9 @@ type Native = {
   canInstall(): boolean;
   setPreviewGain(player: object, gain: number): Promise<void>;
   clearUpdateNotice(): void;
+  canReopen(): boolean;
+  askedReopen(): boolean;
+  openReopenPermission(): void;
   openInstallPermission(): void;
   installApk(path: string): Promise<void>;
   installError(): string | null;

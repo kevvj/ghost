@@ -27,6 +27,18 @@ object SelfUpdate {
     ctx.startActivity(i)
   }
 
+  /** "Mostrar sobre otras apps": sin esto Android no deja reabrir la app desde segundo plano. */
+  fun canReopen(ctx: Context): Boolean = Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(ctx)
+
+  fun askedReopen(ctx: Context): Boolean = prefs(ctx).getBoolean("askedReopen", false)
+
+  fun openReopenPermission(ctx: Context) {
+    prefs(ctx).edit().putBoolean("askedReopen", true).commit()
+    val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    ctx.startActivity(i)
+  }
+
   fun install(ctx: Context, apk: File) {
     val installer = ctx.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -57,8 +69,8 @@ object SelfUpdate {
     if (t == 0L || System.currentTimeMillis() - t > 600_000) return
     p.edit().remove("reopen").commit()
     // Android 10+ a veces no deja abrir una pantalla desde segundo plano: por eso también va una notificación.
-    try { launch(ctx) } catch (_: Exception) {}
-    notifyUpdated(ctx)
+    val ok = try { launch(ctx); true } catch (_: Exception) { false }
+    if (!ok || !canReopen(ctx)) notifyUpdated(ctx)
   }
 
   private fun notifyUpdated(ctx: Context) {
