@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { GestureResponderEvent, PanResponder, PanResponderGestureState, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { isFilled, Layer, shapePath, SW } from '../layers';
+import { animAt, isFilled, Layer, shapePath, SW } from '../layers';
 import { Icon } from './Icon';
 
 const BIG = 4000; // caja grande y centrada: así el giro es alrededor del centro y el texto no se corta
@@ -16,12 +16,33 @@ type Props = {
   onSelect: (id: string | null) => void;
   onChange: (l: Layer) => void;
   onDelete: (id: string) => void;
+  /** Solo video: segundo actual para animar las capas con movimiento. */
+  clock?: () => number;
 };
 
 /** Capas sobre el lienzo. Con el dedo: mover; esquina: tamaño y giro; lados: estirar; ✕: borrar. */
 export default function LayerCanvas(p: Props) {
   const root = useRef<any>(null);
   const k = p.width / 1000;
+  // Reloj de las animaciones (~30 fps), solo si hay alguna capa con movimiento.
+  const clockRef = useRef(p.clock);
+  clockRef.current = p.clock;
+  const animated = !!p.clock && p.layers.some((l) => l.anim);
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    if (!animated) return;
+    let id = 0;
+    let last = 0;
+    const loop = (now: number) => {
+      if (now - last > 33) {
+        last = now;
+        setT(clockRef.current?.() ?? 0);
+      }
+      id = requestAnimationFrame(loop);
+    };
+    id = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(id);
+  }, [animated]);
   return (
     <View ref={root} pointerEvents={p.interactive ? 'box-none' : 'none'} style={{ position: 'absolute', left: 0, top: 0, width: p.width, height: p.height }}>
       {p.interactive && <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={() => p.onSelect(null)} />}
@@ -35,6 +56,7 @@ export default function LayerCanvas(p: Props) {
           onSelect={p.onSelect}
           onChange={p.onChange}
           onDelete={p.onDelete}
+          t={animated ? t : null}
         />
       ))}
     </View>
@@ -49,6 +71,7 @@ type ItemProps = {
   onSelect: (id: string) => void;
   onChange: (l: Layer) => void;
   onDelete: (id: string) => void;
+  t: number | null;
 };
 
 function LayerItem(props: ItemProps) {
@@ -144,6 +167,8 @@ function LayerItem(props: ItemProps) {
   const bw = isText ? tbox.w : Math.max(l.w * k, MIN_TOUCH);
   const bh = isText ? tbox.h : Math.max(l.h * k, MIN_TOUCH);
   const size = (l.size ?? 80) * k;
+  // Mientras se edita (seleccionada) se ve quieta.
+  const a = props.t != null && l.anim && !props.selected ? animAt(l.anim, props.t, isText ? 0 : l.w) : null;
 
   return (
     <View
@@ -156,17 +181,18 @@ function LayerItem(props: ItemProps) {
         height: BIG,
         alignItems: 'center',
         justifyContent: 'center',
-        transform: [{ rotate: `${l.rot}deg` }],
+        transform: [{ rotate: `${l.rot + (a?.rot ?? 0)}deg` }],
       }}
     >
       <View
         {...responders.move.panHandlers}
         onLayout={isText ? (e) => setTbox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }) : undefined}
-        style={
+        style={[
           isText
             ? { backgroundColor: l.bg || 'transparent', borderRadius: size * 0.25, paddingHorizontal: size * 0.3, paddingVertical: size * 0.15 }
-            : { width: bw, height: bh }
-        }
+            : { width: bw, height: bh },
+          a && { transform: [{ translateX: a.dx * k }, { scale: Math.max(0.001, a.s) }], opacity: a.show ? 1 : 0 },
+        ]}
       >
         {isText ? (
           <Text style={{ color: l.color, fontSize: size, lineHeight: size * 1.25, fontWeight: '700', textAlign: 'center', includeFontPadding: false }}>{l.text}</Text>

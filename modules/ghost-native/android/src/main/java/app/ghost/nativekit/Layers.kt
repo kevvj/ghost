@@ -26,6 +26,9 @@ class LayerData : Record {
   @Field var text: String = ""
   @Field var size: Double = 80.0
   @Field var bg: String = ""
+  @Field var w: Double = 0.0
+  /** Movimiento (solo video): pulse, spin, nudge, blink, shake, pop. */
+  @Field var anim: String = ""
 }
 
 class ComposeOptions : Record {
@@ -43,13 +46,40 @@ object Layers {
   private fun color(c: String, fallback: Int = Color.WHITE) = try { Color.parseColor(c) } catch (_: Exception) { fallback }
 
   /** Dibuja las capas en un lienzo de w×h píxeles. Igual que la vista previa (LayerCanvas). */
-  fun draw(canvas: Canvas, w: Int, layers: List<LayerData>) {
+  private class AnimState(var s: Double = 1.0, var rot: Double = 0.0, var dx: Double = 0.0, var show: Boolean = true)
+
+  /** Igual que animAt en src/layers.ts. */
+  private fun animAt(anim: String, t: Double, w: Double): AnimState {
+    val r = AnimState()
+    fun wave(period: Double) = (1 - Math.cos(2 * Math.PI * t / period)) / 2
+    when (anim) {
+      "pulse" -> r.s = 1 + 0.15 * wave(1.0)
+      "spin" -> r.rot = 360 * t / 2
+      "nudge" -> r.dx = 0.15 * maxOf(w, 200.0) * wave(0.8)
+      "shake" -> r.rot = 8 * Math.sin(2 * Math.PI * t / 0.5)
+      "blink" -> r.show = t % 1 < 0.6
+      "pop" -> {
+        val x = (t / 0.35).coerceIn(0.0, 1.0) - 1
+        r.s = 1 + 2.70158 * x * x * x + 1.70158 * x * x
+      }
+    }
+    return r
+  }
+
+  /** t = segundo del video (null = sin animación, como en las fotos). */
+  fun draw(canvas: Canvas, w: Int, layers: List<LayerData>, t: Double? = null) {
     val s = w / 1000f
     for (l in layers) {
+      val a = if (t != null && l.anim.isNotEmpty()) animAt(l.anim, t, if (l.kind == "text") 0.0 else l.w) else null
+      if (a != null && (!a.show || a.s <= 0.001)) continue
       canvas.save()
       canvas.translate((l.cx * s).toFloat(), (l.cy * s).toFloat())
-      canvas.rotate(l.rot.toFloat())
+      canvas.rotate((l.rot + (a?.rot ?: 0.0)).toFloat())
       canvas.scale(s, s)
+      if (a != null) {
+        canvas.translate(a.dx.toFloat(), 0f)
+        canvas.scale(a.s.toFloat(), a.s.toFloat())
+      }
       if (l.kind == "text") drawText(canvas, l) else drawShape(canvas, l)
       canvas.restore()
     }

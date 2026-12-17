@@ -19,7 +19,50 @@ export type Layer = {
   bg?: string;
   /** Grosor del trazo (unidades de lienzo). */
   sw?: number;
+  /** Movimiento (solo en video). */
+  anim?: Anim;
 };
+
+export type Anim = '' | 'pulse' | 'spin' | 'nudge' | 'blink' | 'shake' | 'pop';
+
+export const ANIMS: { v: Anim; label: string }[] = [
+  { v: '', label: 'Quieto' },
+  { v: 'pulse', label: 'Latido' },
+  { v: 'nudge', label: 'Señalar' },
+  { v: 'spin', label: 'Girar' },
+  { v: 'shake', label: 'Sacudir' },
+  { v: 'blink', label: 'Parpadeo' },
+  { v: 'pop', label: 'Aparecer' },
+];
+
+/** Estado de la animación en el segundo t. Igual que Layers.kt (animAt). */
+export function animAt(anim: Anim | undefined, t: number, w: number) {
+  const r = { s: 1, rot: 0, dx: 0, show: true };
+  const wave = (period: number) => (1 - Math.cos((2 * Math.PI * t) / period)) / 2;
+  switch (anim) {
+    case 'pulse':
+      r.s = 1 + 0.15 * wave(1);
+      break;
+    case 'spin':
+      r.rot = (360 * t) / 2;
+      break;
+    case 'nudge':
+      r.dx = 0.15 * Math.max(w, 200) * wave(0.8);
+      break;
+    case 'shake':
+      r.rot = 8 * Math.sin((2 * Math.PI * t) / 0.5);
+      break;
+    case 'blink':
+      r.show = t % 1 < 0.6;
+      break;
+    case 'pop': {
+      const x = Math.min(1, Math.max(0, t / 0.35)) - 1;
+      r.s = 1 + 2.70158 * x * x * x + 1.70158 * x * x;
+      break;
+    }
+  }
+  return r;
+}
 
 /** Dónde va la imagen/video dentro del lienzo (0..1 del lienzo). */
 export type Place = { x: number; y: number; w: number; h: number };
@@ -42,6 +85,21 @@ export const SHAPE_GROUPS: { label: string; items: { kind: LayerKind; fill: bool
   { label: 'Contorno', items: SOLIDS.map((kind) => ({ kind, fill: false })) },
   { label: 'Líneas', items: (['line', 'arrowThin', 'arrowBoth'] as LayerKind[]).map((kind) => ({ kind, fill: false })) },
 ];
+
+/** Solo en video: figuras que ya vienen con movimiento. */
+export const ANIMATED_GROUP: { label: string; items: { kind: LayerKind; fill: boolean; anim: Anim }[] } = {
+  label: 'Con movimiento',
+  items: [
+    { kind: 'arrow', fill: true, anim: 'nudge' },
+    { kind: 'arrowThin', fill: false, anim: 'nudge' },
+    { kind: 'circle', fill: false, anim: 'pulse' },
+    { kind: 'star', fill: true, anim: 'spin' },
+    { kind: 'heart', fill: true, anim: 'pulse' },
+    { kind: 'round', fill: false, anim: 'blink' },
+    { kind: 'tri', fill: true, anim: 'shake' },
+    { kind: 'rect', fill: false, anim: 'pop' },
+  ],
+};
 
 /** Figuras que son solo trazo (no se pueden rellenar). */
 export const STROKE_ONLY: LayerKind[] = ['line', 'arrowThin', 'arrowBoth'];
@@ -98,9 +156,9 @@ export function shapePath(l: Pick<Layer, 'kind' | 'w' | 'h'>): string {
 /** Las líneas solo se dibujan con trazo. */
 export const isFilled = (l: Pick<Layer, 'fill' | 'kind'>) => l.fill && !STROKE_ONLY.includes(l.kind);
 
-export function newLayer(kind: LayerKind, frameH: number, fill = false): Layer {
+export function newLayer(kind: LayerKind, frameH: number, fill = false, anim: Anim = ''): Layer {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  const base = { id, kind, cx: 500, cy: frameH / 2, rot: 0, color: '#FFFFFF', fill, sw: 12 };
+  const base = { id, kind, cx: 500, cy: frameH / 2, rot: 0, color: anim ? '#FF3B30' : '#FFFFFF', fill, sw: 12, anim };
   switch (kind) {
     case 'text':
       return { ...base, w: 0, h: 0, text: 'Texto', size: 80, bg: '', fill: true };
@@ -144,5 +202,7 @@ export function layersForExport(layers: Layer[]) {
     text: l.text ?? '',
     size: l.size ?? 80,
     bg: l.bg ?? '',
+    w: l.w,
+    anim: l.anim ?? '',
   }));
 }

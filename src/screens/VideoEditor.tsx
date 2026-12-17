@@ -265,6 +265,10 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     setTimeout(() => setApplied(false), 1600);
   };
 
+  // Tiempo de las animaciones: el del video exportado (desde el inicio del corte, con la velocidad).
+  // En pausa siguen moviéndose con el reloj para poder verlas.
+  const animClock = () => (player.playing ? Math.max(0, player.currentTime - start / 1000) / speed : performance.now() / 1000);
+
   const togglePlay = () => (player.playing ? player.pause() : player.play());
 
   const doExport = (audioOnly: boolean) => {
@@ -347,6 +351,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
               onSelect={setSelected}
               onChange={(l) => setLayers((ls) => ls.map((x) => (x.id === l.id ? l : x)))}
               onDelete={(id) => { setLayers((ls) => ls.filter((x) => x.id !== id)); setSelected(null); }}
+              clock={animClock}
             />
           </Preview>
         )}
@@ -417,7 +422,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
             </View>
           ))}
 
-        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} />}
+        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations />}
 
         {tab === 'rotate' && (
           <View style={st.row}>

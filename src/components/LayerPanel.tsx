@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { COLORS, isFilled, Layer, LayerKind, newLayer, SHAPE_GROUPS, shapePath, STROKE_ONLY, WEIGHTS } from '../layers';
+import { Anim, ANIMATED_GROUP, ANIMS, COLORS, isFilled, Layer, LayerKind, newLayer, SHAPE_GROUPS, shapePath, STROKE_ONLY, WEIGHTS } from '../layers';
 import { C } from '../theme';
 import { Btn, Chip, Chips } from './ui';
 
@@ -11,6 +11,8 @@ type Props = {
   frameH: number; // alto del lienzo en unidades (ancho = 1000)
   onLayers: (l: Layer[]) => void;
   onSelect: (id: string | null) => void;
+  /** Video: figuras con movimiento. */
+  animations?: boolean;
 };
 
 /** Panel de la pestaña Añadir: texto, figuras y las opciones de lo seleccionado. */
@@ -21,8 +23,9 @@ export default function LayerPanel(p: Props) {
   const [group, setGroup] = useState(0);
 
   const update = (l: Layer) => p.onLayers(p.layers.map((x) => (x.id === l.id ? l : x)));
-  const add = (kind: LayerKind, fill = false) => {
-    const l = newLayer(kind, p.frameH, fill);
+  const groups = p.animations ? [...SHAPE_GROUPS, ANIMATED_GROUP] : SHAPE_GROUPS;
+  const add = (kind: LayerKind, fill = false, anim: Anim = '') => {
+    const l = newLayer(kind, p.frameH, fill, anim);
     p.onLayers([...p.layers, l]);
     p.onSelect(l.id);
     if (kind === 'text') openText(l);
@@ -44,14 +47,20 @@ export default function LayerPanel(p: Props) {
     <View style={{ gap: 10 }}>
       <Chips>
         <Chip label="+ Texto" onPress={() => add('text')} />
-        {SHAPE_GROUPS.map((g, i) => (
+        {groups.map((g, i) => (
           <Chip key={g.label} label={g.label} active={i === group} onPress={() => setGroup(i)} />
         ))}
       </Chips>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
-        {SHAPE_GROUPS[group].items.map((it) => (
-          <Pressable key={it.kind + it.fill} onPress={() => add(it.kind, it.fill)} style={({ pressed }) => [st.tile, pressed && { opacity: 0.6 }]}>
-            <ShapeIcon kind={it.kind} fill={it.fill} />
+        {groups[Math.min(group, groups.length - 1)].items.map((it: { kind: LayerKind; fill: boolean; anim?: Anim }) => (
+          <Pressable key={it.kind + it.fill + (it.anim ?? '')} onPress={() => add(it.kind, it.fill, it.anim ?? '')} style={({ pressed }) => [st.tile, pressed && { opacity: 0.6 }]}>
+            {it.anim ? (
+              <Moving anim={it.anim}>
+                <ShapeIcon kind={it.kind} fill={it.fill} color="#FF3B30" />
+              </Moving>
+            ) : (
+              <ShapeIcon kind={it.kind} fill={it.fill} />
+            )}
           </Pressable>
         ))}
       </ScrollView>
@@ -77,6 +86,13 @@ export default function LayerPanel(p: Props) {
                 WEIGHTS.map((w) => <Chip key={w.v} label={w.label} active={(sel.sw ?? 12) === w.v} onPress={() => update({ ...sel, sw: w.v })} />)}
               <Chip label="Duplicar" onPress={() => { const c = { ...sel, id: sel.id + 'c' + Date.now().toString(36), cx: sel.cx + 40, cy: sel.cy + 40 }; p.onLayers([...p.layers, c]); p.onSelect(c.id); }} />
               <Chip label="Borrar" onPress={() => { p.onLayers(p.layers.filter((x) => x.id !== sel.id)); p.onSelect(null); }} />
+            </Chips>
+          )}
+          {p.animations && (
+            <Chips>
+              {ANIMS.map((an) => (
+                <Chip key={an.v || 'none'} label={an.label} active={(sel.anim ?? '') === an.v} onPress={() => update({ ...sel, anim: an.v })} />
+              ))}
             </Chips>
           )}
         </>
@@ -105,7 +121,7 @@ export default function LayerPanel(p: Props) {
 }
 
 /** Dibujito de la figura para el selector. */
-function ShapeIcon({ kind, fill }: { kind: LayerKind; fill: boolean }) {
+function ShapeIcon({ kind, fill, color = '#fff' }: { kind: LayerKind; fill: boolean; color?: string }) {
   const thin = STROKE_ONLY.includes(kind);
   const w = kind === 'line' || kind.startsWith('arrow') ? 80 : kind === 'rect' || kind === 'round' ? 76 : 64;
   const h = kind === 'line' ? 0 : kind === 'arrowThin' || kind === 'arrowBoth' ? 34 : kind === 'arrow' ? 44 : kind === 'rect' || kind === 'round' ? 54 : 64;
@@ -114,14 +130,34 @@ function ShapeIcon({ kind, fill }: { kind: LayerKind; fill: boolean }) {
     <Svg width={34} height={34} viewBox="-50 -50 100 100">
       <Path
         d={shapePath({ kind, w, h })}
-        fill={filled ? '#fff' : 'none'}
-        stroke={filled ? 'none' : '#fff'}
+        fill={filled ? color : 'none'}
+        stroke={filled ? 'none' : color}
         strokeWidth={thin ? 7 : 8}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
     </Svg>
   );
+}
+
+/** Vista previa del movimiento en el selector. */
+function Moving({ anim, children }: { anim: Anim; children: React.ReactNode }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const dur = anim === 'spin' ? 2000 : anim === 'shake' ? 500 : anim === 'nudge' ? 800 : 1000;
+    const loop = Animated.loop(Animated.timing(v, { toValue: 1, duration: dur, easing: Easing.linear, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [anim]);
+  const wave = v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
+  const style =
+    anim === 'spin' ? { transform: [{ rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }
+    : anim === 'pulse' ? { transform: [{ scale: wave.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }] }
+    : anim === 'nudge' ? { transform: [{ translateX: wave.interpolate({ inputRange: [0, 1], outputRange: [-3, 5] }) }] }
+    : anim === 'shake' ? { transform: [{ rotate: v.interpolate({ inputRange: [0, 0.25, 0.75, 1], outputRange: ['0deg', '10deg', '-10deg', '0deg'] }) }] }
+    : anim === 'blink' ? { opacity: v.interpolate({ inputRange: [0, 0.6, 0.61, 1], outputRange: [1, 1, 0, 0] }) }
+    : { transform: [{ scale: v.interpolate({ inputRange: [0, 0.3, 0.4, 1], outputRange: [0, 1.15, 1, 1] }) }] };
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 function Swatches({ value, onPick, withNone, compact }: { value: string; onPick: (c: string) => void; withNone?: boolean; compact?: boolean }) {

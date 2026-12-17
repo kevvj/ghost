@@ -2,7 +2,7 @@ import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 export type CropRect = { x: number; y: number; w: number; h: number };
 
-export type NativeLayer = { kind: string; cx: number; cy: number; rot: number; path: string; fill: boolean; color: string; sw: number; text: string; size: number; bg: string };
+export type NativeLayer = { kind: string; cx: number; cy: number; rot: number; path: string; fill: boolean; color: string; sw: number; text: string; size: number; bg: string; w: number; anim: string };
 
 export type ExportOptions = {
   uri: string;

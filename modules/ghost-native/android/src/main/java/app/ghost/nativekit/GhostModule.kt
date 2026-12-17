@@ -269,8 +269,30 @@ class GhostModule : Module() {
         val bmp = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         if (pl != null) Layers.drawBackgroundAround(c, fw, fh, pl, bgColor)
-        Layers.draw(c, fw, o.layers)
-        video += OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(bmp)))
+        val moving = o.layers.filter { it.anim.isNotEmpty() }
+        Layers.draw(c, fw, o.layers.filter { it.anim.isEmpty() })
+        if (moving.isEmpty()) {
+          video += OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(bmp)))
+        } else {
+          // Con movimiento: se redibuja cada cuadro. Dos bitmaps alternados para que Media3 suba la imagen nueva.
+          val bufs = arrayOf(
+            android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888),
+            android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888),
+          )
+          val overlay = object : BitmapOverlay() {
+            var i = 0
+            override fun getBitmap(presentationTimeUs: Long): android.graphics.Bitmap {
+              val b = bufs[i]
+              i = 1 - i
+              b.eraseColor(0)
+              val cc = android.graphics.Canvas(b)
+              cc.drawBitmap(bmp, 0f, 0f, null)
+              Layers.draw(cc, fw, moving, presentationTimeUs / 1_000_000.0)
+              return b
+            }
+          }
+          video += OverlayEffect(listOf(overlay))
+        }
       }
     }
 
