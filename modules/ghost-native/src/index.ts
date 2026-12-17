@@ -24,6 +24,8 @@ export type ExportOptions = {
   place?: CropRect | null;
   bg?: string;
   layers?: NativeLayer[];
+  /** Si es > 0, uri es una foto y se hace un video de esta duración. */
+  imageDurationMs?: number;
 };
 
 export type MediaInfo = { width: number; height: number; durationMs: number; hasAudio: boolean; hasVideo: boolean };
@@ -46,6 +48,7 @@ type Native = {
   thumbnail(uri: string, timeMs: number, output: string): Promise<string>;
   exportMedia(o: ExportOptions): Promise<string>;
   composeImage(o: { uri: string; output: string; width: number; height: number; place?: CropRect | null; bg: string; layers: NativeLayer[]; png: boolean }): Promise<string>;
+  makeGif(o: { uri: string; output: string; layers: NativeLayer[]; maxSide: number; durationMs: number; fps: number }): Promise<string>;
   cancel(): Promise<void>;
   addListener(event: 'onProgress', cb: (e: { progress: number }) => void): EventSubscription;
 };

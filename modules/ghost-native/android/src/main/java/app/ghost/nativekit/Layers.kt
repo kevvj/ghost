@@ -27,7 +27,7 @@ class LayerData : Record {
   @Field var size: Double = 80.0
   @Field var bg: String = ""
   @Field var w: Double = 0.0
-  /** Movimiento (solo video): pulse, spin, nudge, blink, shake, pop. */
+  /** Movimiento: pulse, spin, nudge, blink, shake, pop. */
   @Field var anim: String = ""
 }
 

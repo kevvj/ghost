@@ -1,6 +1,6 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { useEffect, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Checker, Placer } from '../components/Frame';
@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import LayerCanvas from '../components/LayerCanvas';
 import LayerPanel from '../components/LayerPanel';
 import { Btn, Chip, Chips, Header, Tabs } from '../components/ui';
-import { fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
+import { ANIM_LOOP_S, fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
 import { outPath } from '../media';
 import { Project, saveEdits } from '../projects';
 import { ASPECTS, C } from '../theme';
@@ -61,6 +61,11 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
   }, [aspectIdx, crop, canvas, place, bg, layers, rotation, flipH, flipV, size]);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const exporter = useExporter();
+  // Con figuras en movimiento, al guardar se pregunta: video, GIF o imagen.
+  const [asking, setAsking] = useState(false);
+  const moving = layers.some((l) => l.anim);
+  const t0 = useRef(Date.now());
+  const animClock = () => ((Date.now() - t0.current) / 1000) % ANIM_LOOP_S;
 
   useEffect(() => {
     Image.getSize(file.uri, (w, h) => setImg({ w, h }), () => {});
@@ -111,8 +116,55 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
     setTimeout(() => setApplied(false), 1600);
   };
 
-  const save = () =>
+  // Foto armada (recorte, giro, lienzo) sin capas: la base del video o el GIF.
+  const composeBase = async () => {
+    if (!Ghost) throw new Error('Módulo nativo no disponible');
+    const ctx = ImageManipulator.manipulate(file.uri);
+    if (!canvas && !isFull(crop)) {
+      ctx.crop({
+        originX: Math.round(crop.x * img.w),
+        originY: Math.round(crop.y * img.h),
+        width: Math.round(crop.w * img.w),
+        height: Math.round(crop.h * img.h),
+      });
+    }
+    if (rotation) ctx.rotate(rotation);
+    if (flipH) ctx.flip('horizontal');
+    if (flipV) ctx.flip('vertical');
+    const base = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.PNG });
+    let W = base.width / eff.w;
+    let H = base.height / eff.h;
+    const sc = Math.min(1, (size || 1920) / Math.max(W, H));
+    W *= sc;
+    H *= sc;
+    return Ghost.composeImage({
+      uri: base.uri,
+      output: outPath('png'),
+      width: Math.max(2, Math.round(W / 2) * 2),
+      height: Math.max(2, Math.round(H / 2) * 2),
+      place: canvas ? eff : null,
+      bg: canvas ? bg : '',
+      layers: [],
+      png: true,
+    });
+  };
+
+  const saveMoving = (kind: 'video' | 'gif') => {
+    setAsking(false);
+    exporter.runNative(async () => {
+      const base = await composeBase();
+      if (kind === 'gif') {
+        return Ghost!.makeGif({ uri: base, output: outPath('gif'), layers: layersForExport(layers), maxSide: Math.min(size || 480, 480), durationMs: ANIM_LOOP_S * 1000, fps: 15 });
+      }
+      return Ghost!.exportMedia({ uri: base, output: outPath('mp4'), imageDurationMs: ANIM_LOOP_S * 2000, layers: layersForExport(layers), maxShortSide: 1080 });
+    });
+  };
+
+  const save = () => (moving ? setAsking(true) : saveImage());
+
+  const saveImage = () =>
     exporter.runTask(async () => {
+      setAsking(false);
       const ctx = ImageManipulator.manipulate(file.uri);
       if (!canvas && !isFull(crop)) {
         ctx.crop({
@@ -194,6 +246,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
                 width={fwd}
                 height={fhd}
                 interactive={tab === 'add'}
+                clock={animClock}
                 selected={selected}
                 onSelect={setSelected}
                 onChange={(l) => setLayers((ls) => ls.map((x) => (x.id === l.id ? l : x)))}
@@ -257,7 +310,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
               </View>
             </View>
           ))}
-        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} />}
+        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations />}
         {tab === 'rotate' && (
           <View style={st.row}>
             <Btn
@@ -284,11 +337,39 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
       </View>
       <Tabs tabs={TABS} value={tab} onChange={changeTab} />
       {exporter.ui}
+      <Modal visible={asking} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setAsking(false)}>
+        <Pressable style={st.askBg} onPress={() => setAsking(false)}>
+          <Pressable style={st.askBox} onPress={() => {}}>
+            <Text style={st.askTitle}>Tiene movimiento. ¿Cómo lo guardas?</Text>
+            <AskOption icon="video" label="Video" hint={`MP4 de ${ANIM_LOOP_S * 2} s`} onPress={() => saveMoving('video')} />
+            <AskOption icon="play" label="GIF" hint="Animado, en bucle" onPress={() => saveMoving('gif')} />
+            <AskOption icon="image" label="Imagen" hint="Foto quieta" onPress={saveImage} />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
+function AskOption({ icon, label, hint, onPress }: { icon: any; label: string; hint: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [st.askOpt, pressed && { opacity: 0.6 }]}>
+      <Icon name={icon} size={22} color={C.text} />
+      <View>
+        <Text style={st.askLabel}>{label}</Text>
+        <Text style={st.askHint}>{hint}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 const st = StyleSheet.create({
+  askBg: { flex: 1, backgroundColor: '#000a', alignItems: 'center', justifyContent: 'center' },
+  askBox: { width: '82%', backgroundColor: C.panel, borderRadius: 20, padding: 18, gap: 10 },
+  askTitle: { color: C.text, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  askOpt: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: C.bg, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14 },
+  askLabel: { color: C.text, fontSize: 15, fontWeight: '600' },
+  askHint: { color: C.dim, fontSize: 12 },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
   applied: { position: 'absolute', top: 16, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
   appliedText: { color: C.onAccent, fontWeight: '700' },

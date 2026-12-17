@@ -72,6 +72,8 @@ class ExportOptions : Record {
   /** Color del lienzo alrededor del video (vacío = negro). */
   @Field var bg: String = ""
   @Field var layers: List<LayerData> = emptyList()
+  /** Si es > 0, uri es una foto y se hace un video de esta duración. */
+  @Field var imageDurationMs: Double = 0.0
 }
 
 private class ExportFailed(msg: String) : CodedException(msg)
@@ -159,7 +161,16 @@ class GhostModule : Module() {
 
     AsyncFunction("composeImage") { o: ComposeOptions -> Layers.composeImage(o) }
 
+    AsyncFunction("makeGif") { o: GifOptions ->
+      var last = 0L
+      Gif.make(o) { p ->
+        val now = System.currentTimeMillis()
+        if (now - last > 200 || p >= 1.0) { last = now; sendEvent("onProgress", mapOf("progress" to p)) }
+      }
+    }
+
     AsyncFunction("cancel") {
+      Gif.cancelled = true
       transformer?.cancel()
       transformer = null
       pending?.reject(ExportFailed("Cancelado"))
@@ -201,8 +212,13 @@ class GhostModule : Module() {
     }
     if (o.volume != 1.0) audio += volumeProcessor(o.volume)
 
+    val image = o.imageDurationMs > 0
     if (!o.audioOnly) {
-      val info = MediaMetadataRetriever().let { r ->
+      val info = if (image) {
+        val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(Uri.parse(o.uri).path, b)
+        Pair(max(2, b.outWidth), max(2, b.outHeight))
+      } else MediaMetadataRetriever().let { r ->
         try {
           r.setDataSource(ctx, Uri.parse(o.uri))
           val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
@@ -302,8 +318,14 @@ class GhostModule : Module() {
     // Silenciar el original pero conservar la música: ganancia 0 en vez de quitar la pista.
     if (o.mute && o.musicUri != null && !o.audioOnly) audio += volumeProcessor(0.0)
 
-    val item = EditedMediaItem.Builder(clipped(o.uri, o.startMs, o.endMs))
-      .setRemoveAudio(o.mute && o.musicUri == null && !o.audioOnly)
+    val media = if (image) {
+      val mime = if (o.uri.lowercase().endsWith(".png")) MimeTypes.IMAGE_PNG else MimeTypes.IMAGE_JPEG
+      MediaItem.Builder().setUri(Uri.parse(o.uri)).setMimeType(mime).setImageDurationMs(o.imageDurationMs.toLong()).build()
+    } else clipped(o.uri, o.startMs, o.endMs)
+    val builder = EditedMediaItem.Builder(media)
+    if (image) builder.setFrameRate(30)
+    val item = builder
+      .setRemoveAudio(image || (o.mute && o.musicUri == null && !o.audioOnly))
       .setRemoveVideo(o.audioOnly)
       .setEffects(Effects(audio, if (o.audioOnly) emptyList() else video))
       .build()

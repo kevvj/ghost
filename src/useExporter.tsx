@@ -21,13 +21,16 @@ export function useExporter() {
     setDone(uri);
   };
 
-  const run = async (o: ExportOptions) => {
+  const run = (o: ExportOptions) => runNative(() => Ghost!.exportMedia(o));
+
+  /** Trabajo nativo con barra de progreso (video, GIF). */
+  const runNative = async (task: () => Promise<string>) => {
     if (!Ghost) return Alert.alert('No disponible', 'Exportar solo funciona en el APK.');
     setProgress(0);
     setBusy(true);
     const sub = Ghost.addListener('onProgress', (e) => setProgress(e.progress));
     try {
-      const uri = await Ghost.exportMedia(o);
+      const uri = await task();
       setBusy(false);
       await finish(uri);
     } catch (e: any) {
@@ -73,7 +76,7 @@ export function useExporter() {
     </>
   );
 
-  return { run, runTask, ui };
+  return { run, runNative, runTask, ui };
 }
 
 const st = StyleSheet.create({

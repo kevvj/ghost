@@ -19,7 +19,7 @@ export type Layer = {
   bg?: string;
   /** Grosor del trazo (unidades de lienzo). */
   sw?: number;
-  /** Movimiento (solo en video). */
+  /** Movimiento (en fotos sale como video o GIF). */
   anim?: Anim;
 };
 
@@ -64,6 +64,9 @@ export function animAt(anim: Anim | undefined, t: number, w: number) {
   return r;
 }
 
+/** Las animaciones se repiten cada 4 s (múltiplo de todos los periodos): así el GIF y el video de una foto hacen bucle sin salto. */
+export const ANIM_LOOP_S = 4;
+
 /** Dónde va la imagen/video dentro del lienzo (0..1 del lienzo). */
 export type Place = { x: number; y: number; w: number; h: number };
 export const FULL_PLACE: Place = { x: 0, y: 0, w: 1, h: 1 };
@@ -86,7 +89,7 @@ export const SHAPE_GROUPS: { label: string; items: { kind: LayerKind; fill: bool
   { label: 'Líneas', items: (['line', 'arrowThin', 'arrowBoth'] as LayerKind[]).map((kind) => ({ kind, fill: false })) },
 ];
 
-/** Solo en video: figuras que ya vienen con movimiento. */
+/** Figuras que ya vienen con movimiento. */
 export const ANIMATED_GROUP: { label: string; items: { kind: LayerKind; fill: boolean; anim: Anim }[] } = {
   label: 'Con movimiento',
   items: [
