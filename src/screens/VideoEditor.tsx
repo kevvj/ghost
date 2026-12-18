@@ -20,7 +20,7 @@ import { useExporter } from '../useExporter';
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
 const isFull = (c: CropRect) => c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999;
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
-const VOLUMES = [0, 0.5, 1, 1.5, 2];
+const VOLUMES = [0, 0.5, 1, 1.5, 2, 3];
 const ZOOMS = [1, 0.85, 0.7, 0.5];
 const BGS = [
   { label: 'Negro', v: '#000000' },

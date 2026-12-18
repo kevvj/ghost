@@ -10,7 +10,7 @@ import { Project, saveEdits } from '../projects';
 import { C } from '../theme';
 import { useExporter } from '../useExporter';
 
-const VOLUMES = [0.5, 1, 1.5, 2];
+const VOLUMES = [0.5, 1, 1.5, 2, 3];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 export default function AudioEditor({ project, onBack }: { project: Project; onBack: () => void }) {

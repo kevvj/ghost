@@ -154,7 +154,7 @@ class GhostModule : Module() {
       }
     }
 
-    // Volumen de vista previa (0..2) para el video y el audio.
+    // Volumen de vista previa (0..3) para el video y el audio.
     AsyncFunction("setPreviewGain") { p: expo.modules.kotlin.sharedobjects.SharedObject, gain: Double ->
       Boost.exoOf(p)?.let { Boost.apply(it, gain) }
     }.runOnQueue(Queues.MAIN)
