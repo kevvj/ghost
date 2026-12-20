@@ -9,7 +9,8 @@ import Boot from './Boot';
 import { findUrl } from './links';
 import { pickAudio, pickImage, Picked, pickVideo } from './media';
 import { createProject, Project } from './projects';
-import { checkForUpdate } from './update';
+import BarraFondo from './BarraFondo';
+import { apkLista, prepararEnFondo } from './update';
 import AudioEditor from './screens/AudioEditor';
 import Home, { Action, Kind } from './screens/Home';
 import ImageEditor from './screens/ImageEditor';
@@ -29,28 +30,21 @@ export default function App() {
   const open = async (kind: Kind, file: Picked) => setScreen({ name: kind, project: await createProject(kind, file) });
   const reopen = (p: Project) => setScreen({ name: p.kind, project: p });
 
-  // En el menú principal: con cada toque (máx. cada 20 s) o al volver a la app, busca actualización.
-  // Si hay, pasa a la pantalla de carga y la aplica sin reiniciar. Editando nunca se interrumpe.
+  // Las actualizaciones se bajan por detrás mientras se usa (al entrar, al volver y con cada toque en el
+  // menú, máx. cada 20 s) y se aplican la próxima vez que se abre. Una APK ya bajada se instala al volver
+  // a la app tras 2 min fuera, solo en el menú principal (editando nunca se interrumpe).
   const screenRef = useRef(screen.name);
   screenRef.current = screen.name;
-  const lastCheck = useRef(Date.now());
-  const offeredApk = useRef(0); // un APK que ya se ofreció y se dejó para después no vuelve a insistir
-  const maybeCheck = () => {
-    if (screenRef.current !== 'home' || Date.now() - lastCheck.current < 20_000) return;
-    lastCheck.current = Date.now();
-    checkForUpdate()
-      .then((plan) => {
-        if (plan.kind === 'none' || screenRef.current !== 'home') return;
-        if (plan.kind === 'apk') {
-          if (offeredApk.current === plan.m.apkVersion) return;
-          offeredApk.current = plan.m.apkVersion;
-        }
-        setScreen({ name: 'boot' });
-      })
-      .catch(() => {});
-  };
+  const maybeCheck = () => { prepararEnFondo(); };
+  useEffect(() => { if (screen.name !== 'boot') prepararEnFondo(); }, [screen.name]);
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => s === 'active' && maybeCheck());
+    let salio = 0;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'background') { salio = Date.now(); return; }
+      if (s !== 'active') return;
+      if (salio && Date.now() - salio > 120_000 && screenRef.current === 'home' && apkLista()) return setScreen({ name: 'boot' });
+      prepararEnFondo();
+    });
     return () => sub.remove();
   }, []);
 
@@ -97,6 +91,7 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <StatusBar style="light" />
+        <BarraFondo />
         {screen.name === 'boot' && <Boot onReady={home} />}
         {screen.name === 'home' && (
           <View style={{ flex: 1 }} onTouchStart={maybeCheck}>

@@ -5,17 +5,15 @@ import * as SplashScreen from 'expo-splash-screen';
 import { Logo } from './components/Icon';
 import { Btn, s as ui } from './components/ui';
 import { C } from './theme';
-import { applyBundle, askInstallPermission, askReopenPermission, canInstall, needsInstallPermission, needsReopenPermission, skipInstallPermission, skipReopenPermission, checkForUpdate, downloadApk, installApk, installError, prepareBundleForApk } from './update';
+import { apkLista, askInstallPermission, askReopenPermission, canInstall, needsInstallPermission, needsReopenPermission, skipInstallPermission, skipReopenPermission, installApk, installError } from './update';
 
 type State =
   | { step: 'checking' }
-  | { step: 'downloading'; label: string; p: number }
   | { step: 'permission' }
   | { step: 'reopen' }
-  | { step: 'installing'; version: string }
-  | { step: 'error'; msg: string };
+  | { step: 'installing'; version: string };
 
-/** Pantalla de carga: antes de abrir nada busca la actualización, la aplica y recién ahí entra. */
+/** Al abrir: instala la APK que ya se bajó por detrás (si hay) y pide una vez los permisos que falten. */
 export default function Boot({ onReady }: { onReady: () => void }) {
   const [st, setSt] = useState<State>({ step: 'checking' });
   const started = useRef(false);
@@ -63,28 +61,11 @@ export default function Boot({ onReady }: { onReady: () => void }) {
     else onReady();
   };
 
-  const run = async () => {
-    setSt({ step: 'checking' });
-    try {
-      const plan = await checkForUpdate();
-      if (plan.kind === 'none') return entrar();
-      const v = plan.m.version ?? '';
-      const label = `Actualizando a v${v}…`;
-      setSt({ step: 'downloading', label, p: 0 });
-      if (plan.kind === 'bundle') {
-        await applyBundle(plan.m, (p) => setSt({ step: 'downloading', label, p }));
-        return;
-      }
-      const uri = await downloadApk(plan.m, (p) => setSt({ step: 'downloading', label, p }));
-      await prepareBundleForApk(plan.m);
-      await install(uri, v);
-    } catch (e: any) {
-      // Sin internet o GitHub caído: no bloquear, abrir igual.
-      if (e?.name === 'AbortError' || /network|fetch|timeout/i.test(String(e?.message))) return onReady();
-      // Cualquier otro error: se muestra un momento y entra sola.
-      setSt({ step: 'error', msg: String(e?.message ?? e) });
-      setTimeout(onReady, 2500);
-    }
+  // Al abrir no se espera a internet: si ya hay una APK bajada se instala; si no, se entra de una.
+  const run = () => {
+    const l = apkLista();
+    if (l) install(l.uri, l.version);
+    else entrar();
   };
 
   useEffect(() => {
@@ -108,15 +89,6 @@ export default function Boot({ onReady }: { onReady: () => void }) {
     <View style={b.root}>
       <Logo size={96} />
       <View style={b.box}>
-        {st.step === 'checking' && <Text style={b.msg}>Buscando actualizaciones…</Text>}
-        {st.step === 'downloading' && (
-          <>
-            <Text style={b.msg}>{st.label}</Text>
-            <View style={ui.bar}>
-              <View style={[ui.barFill, { width: `${Math.round(st.p * 100)}%` }]} />
-            </View>
-          </>
-        )}
         {st.step === 'permission' && (
           <>
             <Text style={b.msg}>Para actualizarse sola, Ghost necesita permiso para instalar. Solo se pide esta vez.</Text>
@@ -139,12 +111,6 @@ export default function Boot({ onReady }: { onReady: () => void }) {
             <View style={ui.bar}>
               <View style={[ui.barFill, { width: '100%' }]} />
             </View>
-          </>
-        )}
-        {st.step === 'error' && (
-          <>
-            <Text style={b.msg}>No se pudo actualizar.</Text>
-            <Text style={[b.msg, { fontSize: 12 }]}>{st.msg}</Text>
           </>
         )}
       </View>

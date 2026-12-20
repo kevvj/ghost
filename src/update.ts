@@ -64,8 +64,11 @@ export async function checkForUpdate(): Promise<Plan> {
   const m = await fetchManifest();
   if (!m) return { kind: 'none' };
   const apk = Ghost.apkVersion();
-  if (m.apkVersion > apk) return { kind: 'apk', m };
-  if (m.apkVersion === apk && m.bundleVersion > currentBundleVersion) return { kind: 'bundle', m };
+  // Lo que ya se bajó por detrás no se vuelve a bajar: queda para la próxima vez que se abra
+  const l = leerLista();
+  if (m.apkVersion > apk) return l?.apk && l.apkVersion >= m.apkVersion && new File(l.apk).exists ? { kind: 'none' } : { kind: 'apk', m };
+  const yaBajada = l && l.apkVersion === apk ? l.bundleVersion : 0;
+  if (m.apkVersion === apk && m.bundleVersion > Math.max(currentBundleVersion, yaBajada)) return { kind: 'bundle', m };
   return { kind: 'none' };
 }
 
@@ -118,3 +121,64 @@ export const askReopenPermission = () => Ghost?.openReopenPermission?.();
 export const skipReopenPermission = () => Ghost?.skipReopen?.();
 export const installApk = (uri: string) => Ghost!.installApk(uri);
 export const installError = () => Ghost?.installError() ?? null;
+
+// ---------- En segundo plano: se baja mientras se usa la app; se aplica la próxima vez que se abre ----------
+// Lo pequeño (la interfaz) entra solo al abrir, sin reiniciar. Lo grande (APK) se instala al abrir: eso sí cierra y reabre.
+type Lista = { apkVersion: number; bundleVersion: number; version: string; apk?: string };
+const listaF = () => new File(Paths.document, 'actualizacion-lista.json');
+function leerLista(): Lista | null {
+  try { const f = listaF(); return f.exists ? (JSON.parse(f.textSync()) as Lista) : null; } catch { return null; }
+}
+const guardarLista = (l: Lista) => { try { listaF().writeSync(JSON.stringify(l)); } catch {} };
+
+/** La APK ya bajada, si es más nueva que la instalada: se instala al abrir. */
+export function apkLista(): { uri: string; version: string } | null {
+  try {
+    const l = leerLista();
+    if (!l?.apk || !Ghost || l.apkVersion <= Ghost.apkVersion() || !new File(l.apk).exists) return null;
+    return { uri: l.apk, version: l.version };
+  } catch { return null; }
+}
+
+// Avance de la descarga, para la barrita de arriba (null: no está bajando nada)
+let avance: number | null = null;
+const oyentes = new Set<() => void>();
+const ponerAvance = (p: number | null) => {
+  const v = p === null ? null : Math.floor(p * 100) / 100;
+  if (v === avance) return;
+  avance = v;
+  oyentes.forEach((f) => f());
+};
+export const avanceFondo = {
+  oir: (f: () => void) => { oyentes.add(f); return () => { oyentes.delete(f); }; },
+  valor: () => avance,
+};
+
+let bajando = false;
+let ultima = 0;
+/** Busca y baja la versión nueva sin interrumpir (como mucho cada 20 s). */
+export async function prepararEnFondo() {
+  if (bajando || __DEV__ || !repo || !Ghost || Date.now() - ultima < 20_000) return;
+  bajando = true;
+  ultima = Date.now();
+  try {
+    const plan = await checkForUpdate();
+    if (plan.kind === 'none') return;
+    const m = plan.m;
+    ponerAvance(0);
+    if (plan.kind === 'bundle') {
+      const f = await File.downloadFileAsync(m.bundleUrl, new File(Paths.cache, 'ota.bundle'), { idempotent: true, onProgress: progressOf(ponerAvance) });
+      await Ghost.installBundle(f.uri, m.bundleVersion); // el arranque lo usa la próxima vez
+      guardarLista({ apkVersion: Ghost.apkVersion(), bundleVersion: m.bundleVersion, version: m.version ?? '' });
+    } else {
+      const uri = await downloadApk(m, ponerAvance);
+      await prepareBundleForApk(m);
+      guardarLista({ apkVersion: m.apkVersion, bundleVersion: m.bundleVersion, version: m.version ?? '', apk: uri });
+    }
+  } catch {
+    // sin internet o GitHub caído: se intenta en la próxima
+  } finally {
+    bajando = false;
+    ponerAvance(null);
+  }
+}
