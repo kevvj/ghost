@@ -30,10 +30,12 @@ object SelfUpdate {
   /** "Mostrar sobre otras apps": sin esto Android no deja reabrir la app desde segundo plano. */
   fun canReopen(ctx: Context): Boolean = Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(ctx)
 
-  fun askedReopen(ctx: Context): Boolean = prefs(ctx).getBoolean("askedReopen", false)
+  /** Falta ese permiso y no ha dicho "Ahora no". */
+  fun needsReopen(ctx: Context): Boolean = !canReopen(ctx) && !prefs(ctx).getBoolean("skipReopen", false)
+
+  fun skipReopen(ctx: Context) { prefs(ctx).edit().putBoolean("skipReopen", true).apply() }
 
   fun openReopenPermission(ctx: Context) {
-    prefs(ctx).edit().putBoolean("askedReopen", true).commit()
     val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     ctx.startActivity(i)

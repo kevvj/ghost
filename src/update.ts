@@ -104,10 +104,17 @@ export async function downloadApk(m: Manifest, onProgress: (p: number) => void):
 /** Instala encima sin pedir confirmar (Android 12+). Android cierra la app y la vuelve a abrir. */
 export const canInstall = () => Ghost?.canInstall() ?? false;
 export const askInstallPermission = () => Ghost?.openInstallPermission();
-/** Falta el permiso para reabrirse sola y aún no se pidió (solo se pide una vez). */
-export const needsReopenPermission = () => {
-  try { return !!Ghost?.canReopen && !Ghost.canReopen() && !Ghost.askedReopen(); } catch { return false; }
+/** El permiso de instalar se pide al abrir, para que la primera actualización no se detenga (salvo "Ahora no"). */
+const noInstalar = () => new File(Paths.document, 'sin-instalar');
+export const needsInstallPermission = () => {
+  try { return !__DEV__ && !!Ghost && !canInstall() && !noInstalar().exists; } catch { return false; }
 };
-export const askReopenPermission = () => Ghost?.openReopenPermission();
+export const skipInstallPermission = () => { try { noInstalar().writeSync('1'); } catch {} };
+/** Falta "Mostrar sobre otras apps" (sin eso Android no deja que Ghost se reabra sola) y no ha dicho "Ahora no". */
+export const needsReopenPermission = () => {
+  try { return Ghost?.needsReopen?.() ?? false; } catch { return false; }
+};
+export const askReopenPermission = () => Ghost?.openReopenPermission?.();
+export const skipReopenPermission = () => Ghost?.skipReopen?.();
 export const installApk = (uri: string) => Ghost!.installApk(uri);
 export const installError = () => Ghost?.installError() ?? null;

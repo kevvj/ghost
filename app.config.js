@@ -20,7 +20,7 @@ module.exports = {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       permissions: ['android.permission.REQUEST_INSTALL_PACKAGES'],
-      blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'],
+      blockedPermissions: ['android.permission.RECORD_AUDIO'],
       predictiveBackGestureEnabled: false,
     },
     plugins: [
