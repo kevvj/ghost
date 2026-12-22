@@ -32,6 +32,8 @@ export const outPath = (ext: string) => `${Paths.cache.uri.replace(/\/?$/, '/')}
 export async function saveToGallery(uri: string) {
   const perm = await requestPermissionsAsync(true);
   if (!perm.granted) throw new Error('Sin permiso para guardar en la galería');
+  // El álbum está en Pictures y Android no deja poner audio ahí: va a Música.
+  if (/\.m4a$/i.test(uri)) return Asset.create(uri);
   const album = await Album.get('Ghost').catch(() => null);
   if (album) return Asset.create(uri, album);
   const asset = await Asset.create(uri);

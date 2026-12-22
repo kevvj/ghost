@@ -23,9 +23,10 @@ export const ASPECTS: Aspect[] = [
   { label: '3:4', value: 3 / 4 },
 ];
 
-export const fmtTime = (ms: number) => {
-  const s = Math.max(0, ms) / 1000;
+export const fmtTime = (ms: number, dec = 1) => {
+  // Se redondea antes de separar los minutos (si no, sale 0:60.0).
+  const s = Number((Math.max(0, ms) / 1000).toFixed(dec));
   const m = Math.floor(s / 60);
   const r = s - m * 60;
-  return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`;
+  return `${m}:${r < 10 ? '0' : ''}${r.toFixed(dec)}`;
 };

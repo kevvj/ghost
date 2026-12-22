@@ -47,11 +47,18 @@ class CropRect : Record {
   @Field var h: Double = 1.0
 }
 
+class Segment : Record {
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = -1.0
+}
+
 class ExportOptions : Record {
   @Field var uri: String = ""
   @Field var output: String = ""
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = -1.0
+  /** Partes que quedan, en orden: se unen. Si hay, reemplaza a startMs/endMs. */
+  @Field var segments: List<Segment> = emptyList()
   @Field var crop: CropRect? = null
   /** Relación ancho/alto final. Si no coincide con el recorte se rellena con bordes negros. */
   @Field var aspect: Double = 0.0
@@ -134,6 +141,30 @@ class GhostModule : Module() {
       }
     }
 
+    // Momentos exactos (ms) de los fotogramas entre dos tiempos. Mismo lector que el reproductor y la exportación.
+    AsyncFunction("frameTimes") { uri: String, fromMs: Double, toMs: Double ->
+      val x = androidx.media3.exoplayer.MediaExtractorCompat(ctx)
+      try {
+        x.setDataSource(ctx, Uri.parse(uri), null)
+        val track = (0 until x.trackCount).firstOrNull {
+          x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true
+        } ?: return@AsyncFunction emptyList<Double>()
+        x.selectTrack(track)
+        x.seekTo(max(0.0, fromMs * 1000).toLong(), androidx.media3.exoplayer.MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+        val out = mutableListOf<Double>()
+        while (true) {
+          val t = x.sampleTime
+          // Vienen en orden de decodificación: se lee un poco más por los fotogramas B.
+          if (t < 0 || t / 1000.0 > toMs + 500) break
+          if (t / 1000.0 in fromMs..toMs) out += t / 1000.0
+          if (!x.advance()) break
+        }
+        out.sorted()
+      } finally {
+        x.release()
+      }
+    }
+
     // Miniatura JPEG de un fotograma (para la lista de proyectos recientes).
     AsyncFunction("thumbnail") { uri: String, timeMs: Double, output: String ->
       val r = MediaMetadataRetriever()
@@ -186,10 +217,11 @@ class GhostModule : Module() {
     }.runOnQueue(Queues.MAIN)
   }
 
-  private fun clipped(uri: String, startMs: Double, endMs: Double): MediaItem {
-    val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(max(0.0, startMs).toLong())
-    if (endMs > startMs) clip.setEndPositionMs(endMs.toLong())
-    return MediaItem.Builder().setUri(Uri.parse(uri)).setClippingConfiguration(clip.build()).build()
+  /** Null si va completo. */
+  private fun trimOf(startMs: Double, endMs: Double): Trim? {
+    val start = max(0.0, startMs * 1000).toLong()
+    val end = if (endMs > startMs) (endMs * 1000).toLong() else androidx.media3.common.C.TIME_END_OF_SOURCE
+    return if (start == 0L && end == androidx.media3.common.C.TIME_END_OF_SOURCE) null else Trim(start, end)
   }
 
   private fun volumeProcessor(v: Double): AudioProcessor {
@@ -203,14 +235,18 @@ class GhostModule : Module() {
     out.parentFile?.mkdirs()
     if (out.exists()) out.delete()
 
-    val audio = mutableListOf<AudioProcessor>()
-    val video = mutableListOf<Effect>()
-
-    if (o.speed != 1.0) {
-      audio += SonicAudioProcessor().apply { setSpeed(o.speed.toFloat()); setPitch(1f) }
-      video += SpeedChangeEffect(o.speed.toFloat())
+    // Los procesadores de audio guardan estado: cada parte necesita los suyos.
+    fun audioFx(trim: Trim?, last: Boolean): List<AudioProcessor> = buildList {
+      if (trim != null) add(TrimAudio(trim, last))
+      if (o.speed != 1.0) add(SonicAudioProcessor().apply { setSpeed(o.speed.toFloat()); setPitch(1f) })
+      if (o.volume != 1.0) add(volumeProcessor(o.volume))
+      // Silenciar el original pero conservar la música: ganancia 0 en vez de quitar la pista.
+      if (o.mute && o.musicUri != null && !o.audioOnly) add(volumeProcessor(0.0))
     }
-    if (o.volume != 1.0) audio += volumeProcessor(o.volume)
+
+    // Los de video se comparten entre las partes: el tiempo sigue corrido y las animaciones no se reinician.
+    val video = mutableListOf<Effect>()
+    if (o.speed != 1.0) video += SpeedChangeEffect(o.speed.toFloat())
 
     val image = o.imageDurationMs > 0
     if (!o.audioOnly) {
@@ -315,22 +351,27 @@ class GhostModule : Module() {
       }
     }
 
-    // Silenciar el original pero conservar la música: ganancia 0 en vez de quitar la pista.
-    if (o.mute && o.musicUri != null && !o.audioOnly) audio += volumeProcessor(0.0)
+    val trims = when {
+      image -> listOf(null)
+      o.segments.isNotEmpty() -> o.segments.map { trimOf(it.startMs, it.endMs) }
+      else -> listOf(trimOf(o.startMs, o.endMs))
+    }
+    val items = trims.map { trim ->
+      val media = if (image) {
+        val mime = if (o.uri.lowercase().endsWith(".png")) MimeTypes.IMAGE_PNG else MimeTypes.IMAGE_JPEG
+        MediaItem.Builder().setUri(Uri.parse(o.uri)).setMimeType(mime).setImageDurationMs(o.imageDurationMs.toLong()).build()
+      } else if (trim != null) Precise.item(Uri.parse(o.uri), trim)
+      else MediaItem.fromUri(Uri.parse(o.uri))
+      val builder = EditedMediaItem.Builder(media)
+      if (image) builder.setFrameRate(30)
+      builder
+        .setRemoveAudio(image || (o.mute && o.musicUri == null && !o.audioOnly))
+        .setRemoveVideo(o.audioOnly)
+        .setEffects(Effects(audioFx(trim, trim === trims.last()), if (o.audioOnly) emptyList() else video))
+        .build()
+    }
 
-    val media = if (image) {
-      val mime = if (o.uri.lowercase().endsWith(".png")) MimeTypes.IMAGE_PNG else MimeTypes.IMAGE_JPEG
-      MediaItem.Builder().setUri(Uri.parse(o.uri)).setMimeType(mime).setImageDurationMs(o.imageDurationMs.toLong()).build()
-    } else clipped(o.uri, o.startMs, o.endMs)
-    val builder = EditedMediaItem.Builder(media)
-    if (image) builder.setFrameRate(30)
-    val item = builder
-      .setRemoveAudio(image || (o.mute && o.musicUri == null && !o.audioOnly))
-      .setRemoveVideo(o.audioOnly)
-      .setEffects(Effects(audio, if (o.audioOnly) emptyList() else video))
-      .build()
-
-    val sequences = mutableListOf(EditedMediaItemSequence.Builder(listOf(item)).build())
+    val sequences = mutableListOf(EditedMediaItemSequence.Builder(items).build())
     o.musicUri?.let { music ->
       val m = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(music)))
         .setRemoveVideo(true)
@@ -341,6 +382,7 @@ class GhostModule : Module() {
     val composition = Composition.Builder(sequences).build()
 
     val t = Transformer.Builder(ctx)
+      .apply { if (trims.any { it != null }) { setAssetLoaderFactory(Precise.assetLoader(ctx)); setEncoderFactory(Precise.encoder(ctx)) } }
       .setVideoMimeType(MimeTypes.VIDEO_H264)
       .setAudioMimeType(MimeTypes.AUDIO_AAC)
       .addListener(object : Transformer.Listener {

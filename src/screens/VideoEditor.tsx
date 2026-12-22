@@ -2,7 +2,7 @@ import { useEvent, useEventListener } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Placer } from '../components/Frame';
@@ -13,6 +13,7 @@ import { fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
 import TrimBar from '../components/TrimBar';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
 import { outPath, Picked, pickAudio } from '../media';
+import { cutNear, cutsOf, MIN_PART, Part, partAt, playback, split, toOutput, total } from '../parts';
 import { Project, refreshThumb, saveEdits } from '../projects';
 import { ASPECTS, C, fmtTime } from '../theme';
 import { useExporter } from '../useExporter';
@@ -43,12 +44,21 @@ const TABS = [
 
 type Media = { w: number; h: number; dur: number; hasAudio: boolean };
 
-/** Reproduce en bucle solo la parte elegida. No guarda estado: no redibuja nada. */
-function LoopGuard({ player, start, end }: { player: VideoPlayer; start: number; end: number }) {
-  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
-    const ms = currentTime * 1000;
-    if (end > 0 && player.playing && (ms >= end - 40 || ms < start - 200)) player.currentTime = start / 1000;
-  });
+/** Reproduce en bucle solo lo que queda, saltando lo quitado. No guarda estado: no redibuja nada. */
+function LoopGuard({ player, parts, dur }: { player: VideoPlayer; parts: Part[]; dur: number }) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const live = useRef({ parts, dur });
+  live.current = { parts, dur };
+  const check = () => {
+    clearTimeout(timer.current);
+    if (!player.playing || !live.current.dur) return;
+    const { to, left } = playback(live.current.parts, player.currentTime * 1000, live.current.dur);
+    if (to !== null) player.currentTime = to / 1000;
+    // El aviso llega cada 100 ms: si el corte cae antes del próximo, se espera justo hasta ahí.
+    else if (left / player.playbackRate < 150) timer.current = setTimeout(check, Math.max(3, left / player.playbackRate));
+  };
+  useEventListener(player, 'timeUpdate', check);
+  useEffect(() => () => clearTimeout(timer.current), []);
   return null;
 }
 
@@ -59,8 +69,10 @@ function usePosition(player: VideoPlayer) {
   return pos;
 }
 
-function PlayBar({ player, playing, start, end }: { player: VideoPlayer; playing: boolean; start: number; end: number }) {
+function PlayBar({ player, playing, parts }: { player: VideoPlayer; playing: boolean; parts: Part[] }) {
   const pos = usePosition(player);
+  const start = parts[0].s;
+  const end = parts[parts.length - 1].e;
   const toggle = () => {
     if (playing) return player.pause();
     if (pos >= end - 100 || pos < start) player.currentTime = start / 1000;
@@ -72,23 +84,120 @@ function PlayBar({ player, playing, start, end }: { player: VideoPlayer; playing
         <Icon name={playing ? 'pause' : 'play'} size={20} color={C.onAccent} />
       </Pressable>
       <Text style={st.clock}>
-        {fmtTime(Math.max(0, pos - start))} / {fmtTime(end - start)}
+        {fmtTime(toOutput(parts, pos))} / {fmtTime(total(parts))}
       </Text>
     </View>
   );
 }
 
-function TrimPanel(props: { player: VideoPlayer; dur: number; start: number; end: number; onChange: (a: number, b: number) => void }) {
-  const pos = usePosition(props.player);
+type Target = 'start' | 'line' | 'end';
+const TARGETS: Record<Target, string> = { start: 'Inicio', line: 'Línea', end: 'Final' };
+
+function TrimPanel(props: { uri: string; player: VideoPlayer; dur: number; parts: Part[]; sel: number; onParts: (ps: Part[], sel: number) => void }) {
+  const { player, parts, sel, dur, onParts } = props;
+  const pos = usePosition(player);
+  const [target, setTarget] = useState<Target>('line');
+  const edited = parts.length > 1 || parts[0].s > 0 || parts[0].e < dur - 1;
+  const live = useRef({ parts, sel });
+  live.current = { parts, sel };
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  const apply = (ps: Part[], i: number) => {
+    live.current = { parts: ps, sel: i };
+    onParts(ps, i);
+  };
+  const seek = (ms: number) => (player.currentTime = ms / 1000);
+  // Uno a la vez: así varios toques seguidos se suman bien.
+  const enqueue = (job: () => Promise<void>) => (queue.current = queue.current.then(job).catch(() => {}));
+
+  /** Cortes posibles cerca de `ms`, según los fotogramas reales del video. */
+  const cutsNear = async (ms: number, span: number) => {
+    const frames = (await Ghost?.frameTimes?.(props.uri, ms - span, ms + span).catch(() => [])) ?? [];
+    return frames.length ? cutsOf(frames, dur) : null;
+  };
+
+  /** Mueve lo elegido `n` fotogramas (0 = pegarlo al más cercano) y muestra el resultado. */
+  const nudge = (what: Target, n: number) =>
+    enqueue(async () => {
+      if (n) player.pause();
+      const p = live.current.parts[live.current.sel];
+      const from = what === 'start' ? p.s : what === 'end' ? p.e : player.currentTime * 1000;
+      const cuts = await cutsNear(from, 300 + Math.abs(n) * 70);
+      if (!cuts) return;
+      const to = cutNear(cuts, from, n);
+      if (what === 'line') return void seek(Math.min(to, cutNear(cuts, dur, -1)));
+      const { parts: ps, sel: i } = live.current;
+      const min = ps[i - 1]?.e ?? 0;
+      const max = ps[i + 1]?.s ?? dur;
+      const next = what === 'start' ? { s: to, e: ps[i].e } : { s: ps[i].s, e: to };
+      if (next.s < min || next.e > max || next.e - next.s < MIN_PART) return;
+      apply(ps.map((x, k) => (k === i ? next : x)), i);
+      // En el final se ve el último fotograma que queda, no el primero que se quita.
+      seek(what === 'start' ? to : cutNear(cuts, to, -1));
+    });
+
+  const divide = () => {
+    player.pause();
+    enqueue(async () => {
+      const now = player.currentTime * 1000;
+      const cuts = await cutsNear(now, 300);
+      const ms = cuts ? cutNear(cuts, now) : now;
+      const next = split(live.current.parts, ms);
+      if (!next) return Alert.alert('Aquí no se puede dividir', 'Toca la barra para mover la línea al punto donde quieres dividir.');
+      apply(next, partAt(next, ms));
+      seek(ms);
+      setTarget('line');
+    });
+  };
+
+  const remove = () => {
+    const next = parts.filter((_, i) => i !== sel);
+    const n = Math.min(sel, next.length - 1);
+    apply(next, n);
+    seek(next[n].s);
+  };
+
+  const at = target === 'start' ? parts[sel].s : target === 'end' ? parts[sel].e : pos;
+
   return (
-    <TrimBar
-      durationMs={props.dur}
-      start={props.start}
-      end={props.end}
-      position={pos}
-      onChange={props.onChange}
-      onSeek={(ms) => (props.player.currentTime = ms / 1000)}
-    />
+    <View style={{ gap: 12 }}>
+      <TrimBar
+        durationMs={dur}
+        start={parts[sel].s}
+        end={parts[sel].e}
+        parts={parts}
+        selected={sel}
+        position={pos}
+        onChange={(s, e) => apply(parts.map((p, i) => (i === sel ? { s, e } : p)), sel)}
+        onSeek={seek}
+        onGrab={(side) => {
+          player.pause();
+          setTarget(side);
+        }}
+        onRelease={(side) => nudge(side, 0)}
+        onTap={(ms) => {
+          setTarget('line');
+          const i = partAt(parts, ms);
+          if (i >= 0 && i !== sel) apply(parts, i);
+        }}
+      />
+      {/* Ajuste fino, de a fotogramas. */}
+      <View style={st.fine}>
+        <Chip label="−10" onPress={() => nudge(target, -10)} />
+        <Chip label="−1" onPress={() => nudge(target, -1)} />
+        <Pressable hitSlop={8} style={st.fineAt} onPress={() => setTarget(target === 'start' ? 'line' : target === 'line' ? 'end' : 'start')}>
+          <Text style={st.fineText}>{TARGETS[target]} {fmtTime(at, 2)}</Text>
+          <Text style={st.fineHint}>fotogramas</Text>
+        </Pressable>
+        <Chip label="+1" onPress={() => nudge(target, 1)} />
+        <Chip label="+10" onPress={() => nudge(target, 10)} />
+      </View>
+      <View style={st.row}>
+        <Btn label="Dividir" icon="split" onPress={divide} />
+        {parts.length > 1 && <Btn label="Quitar parte" icon="close" onPress={remove} />}
+        {edited && <Btn label="Restablecer" onPress={() => apply([{ s: 0, e: dur }], 0)} />}
+      </View>
+    </View>
   );
 }
 
@@ -160,8 +269,12 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const [media, setMedia] = useState<Media>({ w: file.width || 1080, h: file.height || 1920, dur: 0, hasAudio: true });
   const [tab, setTab] = useState('trim');
   // Todo arranca como se dejó la última vez.
-  const [start, setStart] = useState<number>(e.start ?? 0);
-  const [end, setEnd] = useState<number>(e.end ?? 0);
+  const [parts, setParts] = useState<Part[]>(e.parts ?? [{ s: e.start ?? 0, e: e.end ?? 0 }]);
+  const [sel, setSel] = useState(0);
+  const start = parts[0].s;
+  const end = parts[parts.length - 1].e;
+  // Hasta saber cuánto dura el video, el final es 0.
+  const initEnd = (dur: number) => setParts((ps) => (ps[ps.length - 1].e ? ps : [{ s: ps[0].s, e: dur }]));
   const [aspectIdx, setAspectIdx] = useState<number>(e.aspectIdx ?? 0);
   const [borders, setBorders] = useState<boolean>(e.borders ?? false);
   const [crop, setCrop] = useState<CropRect>(e.crop ?? FULL);
@@ -185,11 +298,11 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   // Guardado automático de todo lo que se hace.
   useEffect(() => {
     const t = setTimeout(
-      () => saveEdits(project.id, { start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers }),
+      () => saveEdits(project.id, { parts, start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers }),
       400
     );
     return () => clearTimeout(t);
-  }, [start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers]);
+  }, [parts, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers]);
 
   // Al salir, la miniatura muestra el inicio del corte.
   const startRef = useRef(start);
@@ -203,15 +316,22 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     Ghost?.getInfo(file.uri)
       .then((i) => {
         setMedia({ w: i.width || 1080, h: i.height || 1920, dur: i.durationMs, hasAudio: i.hasAudio });
-        setEnd((x) => x || i.durationMs);
+        initEnd(i.durationMs);
       })
-      .catch(() => {});
+      .catch(() => {
+        const dur = player.duration * 1000;
+        if (dur > 0) {
+          setMedia((m) => ({ ...m, dur }));
+          initEnd(dur);
+        }
+      });
   }, [file.uri]);
 
   useEventListener(player, 'sourceLoad', ({ duration }) => {
-    if (duration) {
+    // Con el módulo nativo la duración la da getInfo (más exacta).
+    if (duration && !Ghost) {
       setMedia((m) => (m.dur ? m : { ...m, dur: duration * 1000 }));
-      setEnd((e) => e || duration * 1000);
+      initEnd(duration * 1000);
     }
   });
 
@@ -267,18 +387,16 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
 
   // Tiempo de las animaciones: el del video exportado (desde el inicio del corte, con la velocidad).
   // En pausa siguen moviéndose con el reloj para poder verlas.
-  const animClock = () => (player.playing ? Math.max(0, player.currentTime - start / 1000) / speed : performance.now() / 1000);
+  const animClock = () => (player.playing ? toOutput(parts, player.currentTime * 1000) / 1000 / speed : performance.now() / 1000);
 
   const togglePlay = () => (player.playing ? player.pause() : player.play());
 
-  const doExport = (audioOnly: boolean) => {
+  const doExport = (audioOnly: boolean, separate = false) => {
     setSheet(false);
     player.pause();
-    exporter.run({
+    const segments = parts.map((p) => ({ startMs: p.s, endMs: p.e >= media.dur - 1 ? -1 : p.e }));
+    const base = {
       uri: file.uri,
-      output: outPath(audioOnly ? 'm4a' : 'mp4'),
-      startMs: start,
-      endMs: end >= media.dur - 50 ? -1 : end,
       crop: borders ? null : crop,
       aspect: borders && aspect ? aspect : 0,
       rotation,
@@ -294,7 +412,9 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
       place: borders ? g.eff : null,
       bg: borders ? bg : '',
       layers: layersForExport(layers),
-    });
+    };
+    if (separate) exporter.runMany(segments.map((x, i) => ({ ...base, segments: [x], output: outPath('mp4').replace(/\.mp4$/, `-${i + 1}.mp4`) })));
+    else exporter.run({ ...base, segments, output: outPath(audioOnly ? 'm4a' : 'mp4') });
   };
 
   const editingCrop = tab === 'crop' && !borders && cropEditing;
@@ -322,7 +442,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
 
   return (
     <View style={{ flex: 1 }}>
-      <LoopGuard player={player} start={start} end={end} />
+      <LoopGuard player={player} parts={parts} dur={media.dur} />
       <Header title="Video" onBack={onBack} right={<Btn primary label="Exportar" onPress={() => setSheet(true)} />} />
 
       <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
@@ -363,18 +483,19 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
         )}
       </View>
 
-      <PlayBar player={player} playing={isPlaying} start={start} end={end} />
+      <PlayBar player={player} playing={isPlaying} parts={parts} />
 
       <View style={st.panel}>
         {tab === 'trim' && (
           <TrimPanel
+            uri={file.uri}
             player={player}
             dur={media.dur}
-            start={start}
-            end={end}
-            onChange={(a, b) => {
-              setStart(a);
-              setEnd(b);
+            parts={parts}
+            sel={sel}
+            onParts={(ps, i) => {
+              setParts(ps);
+              setSel(i);
             }}
           />
         )}
@@ -478,7 +599,8 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
               ))}
             </Chips>
             <View style={{ gap: 10, paddingHorizontal: 16, marginTop: 8 }}>
-              <Btn primary label="Guardar video" icon="save" onPress={() => doExport(false)} />
+              <Btn primary label={parts.length > 1 ? 'Guardar unido en un video' : 'Guardar video'} icon="save" onPress={() => doExport(false)} />
+              {parts.length > 1 && <Btn label={`Guardar las ${parts.length} partes por separado`} icon="split" onPress={() => doExport(false, true)} />}
               {media.hasAudio && <Btn label="Solo el audio (.m4a)" icon="audio" onPress={() => doExport(true)} />}
             </View>
           </Pressable>
@@ -491,6 +613,10 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
 }
 
 const st = StyleSheet.create({
+  fine: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  fineAt: { width: 116, alignItems: 'center' },
+  fineText: { color: C.text, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  fineHint: { color: C.dim, fontSize: 11 },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
   applied: { position: 'absolute', top: 16, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
   appliedText: { color: C.onAccent, fontWeight: '700' },

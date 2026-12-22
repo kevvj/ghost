@@ -11,6 +11,7 @@ const paths: Record<string, string> = {
   image: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6',
   audio: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z',
   trim: 'M6 3v18M18 3v18M6 12h12',
+  split: 'M12 3v18M8 7H3v10h5M16 7h5v10h-5',
   crop: 'M6 2v16h16M2 6h16v16',
   rotate: 'M4 12a8 8 0 1 0 3-6.2M4 4v5h5',
   flipH: 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z',

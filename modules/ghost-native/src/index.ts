@@ -9,6 +9,8 @@ export type ExportOptions = {
   output: string;
   startMs?: number;
   endMs?: number;
+  /** Partes que quedan, en orden: se unen en un solo archivo. Si hay, reemplaza a startMs/endMs. */
+  segments?: { startMs: number; endMs: number }[];
   crop?: CropRect | null;
   aspect?: number;
   rotation?: number;
@@ -45,6 +47,7 @@ type Native = {
   installApk(path: string): Promise<void>;
   installError(): string | null;
   getInfo(uri: string): Promise<MediaInfo>;
+  frameTimes?(uri: string, fromMs: number, toMs: number): Promise<number[]>;
   thumbnail(uri: string, timeMs: number, output: string): Promise<string>;
   exportMedia(o: ExportOptions): Promise<string>;
   composeImage(o: { uri: string; output: string; width: number; height: number; place?: CropRect | null; bg: string; layers: NativeLayer[]; png: boolean }): Promise<string>;

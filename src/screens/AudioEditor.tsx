@@ -52,7 +52,7 @@ export default function AudioEditor({ project, onBack }: { project: Project; onB
       uri: file.uri,
       output: outPath('m4a'),
       startMs: start,
-      endMs: end >= dur - 50 ? -1 : end,
+      endMs: end >= dur - 1 ? -1 : end,
       volume,
       speed,
       audioOnly: true,
