@@ -122,8 +122,8 @@ export const skipReopenPermission = () => Ghost?.skipReopen?.();
 export const installApk = (uri: string) => Ghost!.installApk(uri);
 export const installError = () => Ghost?.installError() ?? null;
 
-// ---------- En segundo plano: se baja mientras se usa la app; se aplica la próxima vez que se abre ----------
-// Lo pequeño (la interfaz) entra solo al abrir, sin reiniciar. Lo grande (APK) se instala al abrir: eso sí cierra y reabre.
+// ---------- En segundo plano: se baja mientras se usa la app ----------
+// Lo pequeño (la interfaz) se aplica apenas baja, recargando en el menú (App.tsx). Lo grande (APK) se instala al abrir: eso sí cierra y reabre.
 type Lista = { apkVersion: number; bundleVersion: number; version: string; apk?: string };
 const listaF = () => new File(Paths.document, 'actualizacion-lista.json');
 function leerLista(): Lista | null {
@@ -154,6 +154,19 @@ export const avanceFondo = {
   valor: () => avance,
 };
 
+// Interfaz nueva ya instalada en esta sesión: falta recargar para verla
+let lista = false;
+const oyentesLista = new Set<() => void>();
+export const interfazLista = {
+  oir: (f: () => void) => { oyentesLista.add(f); return () => { oyentesLista.delete(f); }; },
+  valor: () => lista,
+};
+/** Recarga la app sin cerrarla. Solo se intenta una vez: si falla, entra la próxima vez que se abra. */
+export function recargar() {
+  lista = false;
+  reloadAppAsync('Actualización').catch(() => {});
+}
+
 let bajando = false;
 let ultima = 0;
 /** Busca y baja la versión nueva sin interrumpir (como mucho cada 20 s). */
@@ -168,8 +181,10 @@ export async function prepararEnFondo() {
     ponerAvance(0);
     if (plan.kind === 'bundle') {
       const f = await File.downloadFileAsync(m.bundleUrl, new File(Paths.cache, 'ota.bundle'), { idempotent: true, onProgress: progressOf(ponerAvance) });
-      await Ghost.installBundle(f.uri, m.bundleVersion); // el arranque lo usa la próxima vez
+      await Ghost.installBundle(f.uri, m.bundleVersion);
       guardarLista({ apkVersion: Ghost.apkVersion(), bundleVersion: m.bundleVersion, version: m.version ?? '' });
+      lista = true;
+      oyentesLista.forEach((f) => f());
     } else {
       const uri = await downloadApk(m, ponerAvance);
       await prepareBundleForApk(m);

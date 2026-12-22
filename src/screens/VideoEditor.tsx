@@ -2,7 +2,7 @@ import { useEvent, useEventListener } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Placer } from '../components/Frame';
@@ -58,6 +58,11 @@ function LoopGuard({ player, parts, dur }: { player: VideoPlayer; parts: Part[];
     else if (left / player.playbackRate < 150) timer.current = setTimeout(check, Math.max(3, left / player.playbackRate));
   };
   useEventListener(player, 'timeUpdate', check);
+  // Hay archivos que duran menos de lo que dicen: si se acaba antes, vuelve al inicio igual.
+  useEventListener(player, 'playToEnd', () => {
+    player.currentTime = live.current.parts[0].s / 1000;
+    player.play();
+  });
   useEffect(() => () => clearTimeout(timer.current), []);
   return null;
 }
@@ -93,11 +98,37 @@ function PlayBar({ player, playing, parts }: { player: VideoPlayer; playing: boo
 type Target = 'start' | 'line' | 'end';
 const TARGETS: Record<Target, string> = { start: 'Inicio', line: 'Línea', end: 'Final' };
 
-function TrimPanel(props: { uri: string; player: VideoPlayer; dur: number; parts: Part[]; sel: number; onParts: (ps: Part[], sel: number) => void }) {
+/** Botón de solo icono de la barra de corte. */
+function Tool({ icon, label, onPress, onHold, onHoldEnd, disabled }: { icon: any; label: string; onPress: () => void; onHold?: () => void; onHoldEnd?: () => void; disabled?: boolean }) {
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      disabled={disabled}
+      hitSlop={4}
+      onPress={onPress}
+      onLongPress={onHold}
+      onPressOut={onHoldEnd}
+      style={({ pressed }) => [st.tool, (pressed || disabled) && { opacity: disabled ? 0.25 : 0.6 }]}
+    >
+      <Icon name={icon} size={22} color={C.text} />
+    </Pressable>
+  );
+}
+
+function TrimPanel(props: { uri: string; player: VideoPlayer; playing: boolean; dur: number; parts: Part[]; sel: number; onParts: (ps: Part[], sel: number) => void }) {
   const { player, parts, sel, dur, onParts } = props;
   const pos = usePosition(player);
   const [target, setTarget] = useState<Target>('line');
   const edited = parts.length > 1 || parts[0].s > 0 || parts[0].e < dur - 1;
+  // Para deshacer: cómo estaba antes de cada cambio. Los toques seguidos al mismo lado cuentan como uno.
+  const history = useRef<{ parts: Part[]; sel: number }[]>([]);
+  const lastEdit = useRef('');
+  const remember = (what: string) => {
+    if (what.startsWith('nudge') && what === lastEdit.current) return;
+    lastEdit.current = what;
+    history.current.push(live.current);
+  };
   const live = useRef({ parts, sel });
   live.current = { parts, sel };
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -131,31 +162,60 @@ function TrimPanel(props: { uri: string; player: VideoPlayer; dur: number; parts
       const max = ps[i + 1]?.s ?? dur;
       const next = what === 'start' ? { s: to, e: ps[i].e } : { s: ps[i].s, e: to };
       if (next.s < min || next.e > max || next.e - next.s < MIN_PART) return;
+      if (n) remember(`nudge-${what}-${i}`);
       apply(ps.map((x, k) => (k === i ? next : x)), i);
       // En el final se ve el último fotograma que queda, no el primero que se quita.
       seek(what === 'start' ? to : cutNear(cuts, to, -1));
     });
 
-  const divide = () => {
-    player.pause();
+  const divide = () =>
     enqueue(async () => {
       const now = player.currentTime * 1000;
       const cuts = await cutsNear(now, 300);
       const ms = cuts ? cutNear(cuts, now) : now;
       const next = split(live.current.parts, ms);
-      if (!next) return Alert.alert('Aquí no se puede dividir', 'Toca la barra para mover la línea al punto donde quieres dividir.');
+      if (!next) return;
+      remember('divide');
       apply(next, partAt(next, ms));
       seek(ms);
       setTarget('line');
     });
-  };
 
   const remove = () => {
     const next = parts.filter((_, i) => i !== sel);
     const n = Math.min(sel, next.length - 1);
+    remember('remove');
     apply(next, n);
     seek(next[n].s);
   };
+
+  const undo = () => {
+    const same = (a: Part[]) => JSON.stringify(a) === JSON.stringify(live.current.parts);
+    lastEdit.current = '';
+    let prev = history.current.pop();
+    while (prev && same(prev.parts)) prev = history.current.pop();
+    // Un proyecto reabierto no trae historial: vuelve al video completo.
+    if (!prev) prev = { parts: [{ s: 0, e: dur }], sel: 0 };
+    player.pause();
+    apply(prev.parts, prev.sel);
+  };
+
+  // Mantener presionado: avanza de a 3 fotogramas.
+  const holding = useRef<ReturnType<typeof setInterval>>(undefined);
+  const busy = useRef(false);
+  const hold = (dir: number) => {
+    clearInterval(holding.current);
+    holding.current = setInterval(() => {
+      if (busy.current) return;
+      busy.current = true;
+      nudge(target, dir * 3).finally(() => (busy.current = false));
+    }, 80);
+  };
+  const release = () => clearInterval(holding.current);
+  useEffect(() => release, []);
+
+  // Dividir solo sale en pausa y con la línea en un punto donde se puede.
+  const canDivide = !props.playing && split(parts, pos) !== null;
 
   const at = target === 'start' ? parts[sel].s : target === 'end' ? parts[sel].e : pos;
 
@@ -172,6 +232,7 @@ function TrimPanel(props: { uri: string; player: VideoPlayer; dur: number; parts
         onSeek={seek}
         onGrab={(side) => {
           player.pause();
+          remember('drag');
           setTarget(side);
         }}
         onRelease={(side) => nudge(side, 0)}
@@ -181,21 +242,19 @@ function TrimPanel(props: { uri: string; player: VideoPlayer; dur: number; parts
           if (i >= 0 && i !== sel) apply(parts, i);
         }}
       />
-      {/* Ajuste fino, de a fotogramas. */}
-      <View style={st.fine}>
-        <Chip label="−10" onPress={() => nudge(target, -10)} />
-        <Chip label="−1" onPress={() => nudge(target, -1)} />
+      <View style={st.tools}>
+        <View style={st.side}>
+          <Tool icon="undo" label="Deshacer" onPress={undo} disabled={!edited && !history.current.length} />
+          {parts.length > 1 && <Tool icon="trash" label="Quitar parte" onPress={remove} />}
+        </View>
+        {/* Ajuste fino: un fotograma por toque. Tocar el nombre cambia entre inicio, línea y final. */}
+        <Tool icon="left" label="Fotograma anterior" onPress={() => nudge(target, -1)} onHold={() => hold(-1)} onHoldEnd={release} />
         <Pressable hitSlop={8} style={st.fineAt} onPress={() => setTarget(target === 'start' ? 'line' : target === 'line' ? 'end' : 'start')}>
-          <Text style={st.fineText}>{TARGETS[target]} {fmtTime(at, 2)}</Text>
-          <Text style={st.fineHint}>fotogramas</Text>
+          <Text style={st.fineHint}>{TARGETS[target]}</Text>
+          <Text style={st.fineText}>{fmtTime(at, 2)}</Text>
         </Pressable>
-        <Chip label="+1" onPress={() => nudge(target, 1)} />
-        <Chip label="+10" onPress={() => nudge(target, 10)} />
-      </View>
-      <View style={st.row}>
-        <Btn label="Dividir" icon="split" onPress={divide} />
-        {parts.length > 1 && <Btn label="Quitar parte" icon="close" onPress={remove} />}
-        {edited && <Btn label="Restablecer" onPress={() => apply([{ s: 0, e: dur }], 0)} />}
+        <Tool icon="right" label="Fotograma siguiente" onPress={() => nudge(target, 1)} onHold={() => hold(1)} onHoldEnd={release} />
+        <View style={[st.side, { justifyContent: 'flex-end' }]}>{canDivide && <Tool icon="cut" label="Dividir" onPress={divide} />}</View>
       </View>
     </View>
   );
@@ -489,6 +548,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
         {tab === 'trim' && (
           <TrimPanel
             uri={file.uri}
+            playing={isPlaying}
             player={player}
             dur={media.dur}
             parts={parts}
@@ -600,7 +660,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
             </Chips>
             <View style={{ gap: 10, paddingHorizontal: 16, marginTop: 8 }}>
               <Btn primary label={parts.length > 1 ? 'Guardar unido en un video' : 'Guardar video'} icon="save" onPress={() => doExport(false)} />
-              {parts.length > 1 && <Btn label={`Guardar las ${parts.length} partes por separado`} icon="split" onPress={() => doExport(false, true)} />}
+              {parts.length > 1 && <Btn label={`Guardar las ${parts.length} partes por separado`} icon="cut" onPress={() => doExport(false, true)} />}
               {media.hasAudio && <Btn label="Solo el audio (.m4a)" icon="audio" onPress={() => doExport(true)} />}
             </View>
           </Pressable>
@@ -613,8 +673,10 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
 }
 
 const st = StyleSheet.create({
-  fine: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
-  fineAt: { width: 116, alignItems: 'center' },
+  tools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  side: { width: 88, flexDirection: 'row', gap: 4 },
+  tool: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
+  fineAt: { width: 76, alignItems: 'center' },
   fineText: { color: C.text, fontWeight: '700', fontVariant: ['tabular-nums'] },
   fineHint: { color: C.dim, fontSize: 11 },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },

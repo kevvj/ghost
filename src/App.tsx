@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import { useIncomingShare } from 'expo-sharing';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Boot from './Boot';
@@ -10,7 +10,7 @@ import { findUrl } from './links';
 import { pickAudio, pickImage, Picked, pickVideo } from './media';
 import { createProject, Project } from './projects';
 import BarraFondo from './BarraFondo';
-import { apkLista, prepararEnFondo } from './update';
+import { apkLista, interfazLista, prepararEnFondo, recargar } from './update';
 import AudioEditor from './screens/AudioEditor';
 import Home, { Action, Kind } from './screens/Home';
 import ImageEditor from './screens/ImageEditor';
@@ -31,7 +31,7 @@ export default function App() {
   const reopen = (p: Project) => setScreen({ name: p.kind, project: p });
 
   // Las actualizaciones se bajan por detrás mientras se usa (al entrar, al volver y con cada toque en el
-  // menú, máx. cada 20 s) y se aplican la próxima vez que se abre. Una APK ya bajada se instala al volver
+  // menú, máx. cada 20 s). La interfaz se aplica apenas baja (abajo); la APK, al abrir. Una APK ya bajada se instala al volver
   // a la app tras 2 min fuera, solo en el menú principal (editando nunca se interrumpe).
   const screenRef = useRef(screen.name);
   screenRef.current = screen.name;
@@ -47,6 +47,22 @@ export default function App() {
     });
     return () => sub.remove();
   }, []);
+
+  // Interfaz nueva lista: se recarga sola, pero solo en el menú, con la app a la vista y sin nada a medias
+  // (eligiendo un archivo o recibiendo algo compartido). Si se está editando, al volver al menú.
+  const nueva = useSyncExternalStore(interfazLista.oir, interfazLista.valor);
+  const [visible, setVisible] = useState(true);
+  const [eligiendo, setEligiendo] = useState(false);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => setVisible(s === 'active'));
+    return () => sub.remove();
+  }, []);
+  const libre = screen.name === 'home' && visible && !eligiendo && !share.isResolving && !share.sharedPayloads.length;
+  useEffect(() => {
+    if (!nueva || !libre) return;
+    const t = setTimeout(recargar, 1000); // da tiempo a guardar lo último que se editó
+    return () => clearTimeout(t);
+  }, [nueva, libre]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -83,8 +99,13 @@ export default function App() {
 
   const pick = async (k: Action) => {
     if (k === 'link') return setScreen({ name: 'link' });
-    const f = await (k === 'video' ? pickVideo() : k === 'image' ? pickImage() : pickAudio());
-    if (f) open(k, f);
+    setEligiendo(true);
+    try {
+      const f = await (k === 'video' ? pickVideo() : k === 'image' ? pickImage() : pickAudio());
+      if (f) await open(k, f);
+    } finally {
+      setEligiendo(false);
+    }
   };
 
   return (
