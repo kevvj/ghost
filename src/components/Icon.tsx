@@ -20,7 +20,6 @@ const paths: Record<string, string> = {
   zoomIn: 'M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0zM15.5 15.5l5 5M8 10.5h5M10.5 8v5',
   zoomOut: 'M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0zM15.5 15.5l5 5M8 10.5h5',
   layers: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
-  unlink: 'M9.5 8H7a4 4 0 0 0-2.8 6.8M8 16h1.5M14.5 8H17a4 4 0 0 1 2.2 7.3M3 3l18 18',
   left: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',
   crop: 'M6 2v16h16M2 6h16v16',

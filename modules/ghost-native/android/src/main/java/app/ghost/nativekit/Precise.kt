@@ -212,11 +212,38 @@ private class PreciseCodec(val d: Codec) : Codec by d {
 }
 
 /**
+ * Procesador que añade algo al terminar. Media3 puede avisar del final cuando la última salida aún no se ha
+ * recogido, y escribir ahí mismo la pisa (se pierde sonido y se oye un clic): lo del final espera su turno.
+ */
+@UnstableApi
+abstract class TailProcessor : BaseAudioProcessor() {
+  private var pending = false
+  private var tailDone = false
+
+  /** Escribe lo último con replaceOutputBuffer (o nada). */
+  protected abstract fun writeTail()
+
+  override fun onQueueEndOfStream() { if (!tailDone) { tailDone = true; pending = true } }
+
+  override fun getOutput(): ByteBuffer {
+    val out = super.getOutput()
+    if (out.hasRemaining() || !pending) return out
+    pending = false
+    writeTail()
+    return super.getOutput()
+  }
+
+  override fun isEnded() = !pending && super.isEnded()
+
+  protected fun resetTail() { pending = false; tailDone = false }
+}
+
+/**
  * Deja el audio exactamente entre el inicio y el final del corte. Va de primero.
  * [last]: última parte. El codificador AAC se guarda los últimos ~50 ms: se le da silencio para que no se coma el audio.
  */
 @UnstableApi
-class TrimAudio(private val trim: Trim, private val last: Boolean) : BaseAudioProcessor() {
+class TrimAudio(private val trim: Trim, private val last: Boolean) : TailProcessor() {
   private var started = false
   private var skip = 0L
   private var left = Long.MAX_VALUE
@@ -255,7 +282,7 @@ class TrimAudio(private val trim: Trim, private val last: Boolean) : BaseAudioPr
     input.position(end)
   }
 
-  override fun onQueueEndOfStream() {
+  override fun writeTail() {
     if (!last || !started) return
     val n = TAIL_FRAMES * inputAudioFormat.bytesPerFrame
     val out = replaceOutputBuffer(n)
@@ -265,5 +292,61 @@ class TrimAudio(private val trim: Trim, private val last: Boolean) : BaseAudioPr
 
   private companion object { const val TAIL_FRAMES = 2496 }
 
-  override fun onFlush(m: AudioProcessor.StreamMetadata) { started = false }
+  override fun onFlush(m: AudioProcessor.StreamMetadata) { started = false; resetTail() }
+}
+
+/** Suaviza los bordes de una pieza (unos ms): sin esto, al unir sonidos distintos se oye un clic. */
+@UnstableApi
+class EdgeFade(private val fadeIn: Boolean, private val fadeOut: Boolean) : TailProcessor() {
+  private var held = ByteArray(0) // lo último, hasta saber si es el final
+  private var seen = 0L
+  private var frames = 0
+
+  override fun onConfigure(f: AudioProcessor.AudioFormat) = f
+
+  override fun onFlush(m: AudioProcessor.StreamMetadata) {
+    resetTail()
+    held = ByteArray(0)
+    seen = 0
+    frames = (inputAudioFormat.sampleRate * FADE_S).toInt()
+  }
+
+  override fun queueInput(input: ByteBuffer) {
+    if (!input.hasRemaining()) return
+    val all = held.copyOf(held.size + input.remaining())
+    input.get(all, held.size, input.remaining())
+    val keep = if (fadeOut) min(all.size, frames * inputAudioFormat.bytesPerFrame) else 0
+    held = all.copyOfRange(all.size - keep, all.size)
+    if (all.size > keep) emit(all, all.size - keep, false)
+  }
+
+  override fun writeTail() {
+    if (held.isNotEmpty()) emit(held, held.size, true)
+    held = ByteArray(0)
+  }
+
+  private fun emit(data: ByteArray, size: Int, ending: Boolean) {
+    val out = replaceOutputBuffer(size)
+    out.put(data, 0, size)
+    out.flip()
+    val bpf = inputAudioFormat.bytesPerFrame
+    val n = size / bpf
+    for (f in 0 until n) {
+      var g = 1.0
+      if (fadeIn && seen < frames) g = curve(seen.toDouble() / frames)
+      if (ending) g *= curve((n - 1 - f).toDouble() / n)
+      seen++
+      if (g >= 1.0) { if (!ending && seen >= frames) { seen += n - f - 1; break } else continue }
+      for (c in 0 until inputAudioFormat.channelCount) {
+        when (inputAudioFormat.encoding) {
+          C.ENCODING_PCM_16BIT -> { val i = f * bpf + c * 2; out.putShort(i, (out.getShort(i) * g).toInt().toShort()) }
+          C.ENCODING_PCM_FLOAT -> { val i = f * bpf + c * 4; out.putFloat(i, (out.getFloat(i) * g).toFloat()) }
+        }
+      }
+    }
+  }
+
+  private fun curve(x: Double) = (1 - Math.cos(Math.PI * x.coerceIn(0.0, 1.0))) / 2
+
+  private companion object { const val FADE_S = 0.012 }
 }

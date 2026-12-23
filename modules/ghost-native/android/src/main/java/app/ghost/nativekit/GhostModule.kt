@@ -291,7 +291,8 @@ class GhostModule : Module() {
       left -= take
       val trim = Trim((a.startMs * 1000).toLong(), ((a.startMs + take * a.speed) * 1000).toLong())
       val fx = buildList<AudioProcessor> {
-        add(TrimAudio(trim, !a.loop || left < 10))
+        add(TrimAudio(trim, false))
+        add(EdgeFade(true, true))
         if (a.speed != 1.0) add(SonicAudioProcessor().apply { setSpeed(a.speed.toFloat()); setPitch(1f) })
         if (a.volume != 1.0) add(volumeProcessor(a.volume))
       }
@@ -329,8 +330,9 @@ class GhostModule : Module() {
     if (out.exists()) out.delete()
 
     // Los procesadores de audio guardan estado: cada parte necesita los suyos.
-    fun clipAudioFx(trim: Trim?, last: Boolean): List<AudioProcessor> = buildList {
+    fun clipAudioFx(trim: Trim?, last: Boolean, first: Boolean = true): List<AudioProcessor> = buildList {
       if (trim != null) add(TrimAudio(trim, last))
+      if (!first || !last) add(EdgeFade(!first, !last))
       if (o.speed != 1.0) add(SonicAudioProcessor().apply { setSpeed(o.speed.toFloat()); setPitch(1f) })
       if (o.volume != 1.0) add(volumeProcessor(o.volume))
       // Silenciar el original pero conservar la música: ganancia 0 en vez de quitar la pista.
@@ -482,7 +484,7 @@ class GhostModule : Module() {
           seq.addItem(
             EditedMediaItem.Builder(if (trim != null) Precise.item(uri, trim) else MediaItem.fromUri(uri))
               .setRemoveAudio(!sounds(c)).setRemoveVideo(o.audioOnly)
-              .setEffects(Effects(if (sounds(c)) clipAudioFx(trim, i == o.clips.lastIndex) else emptyList(), fx)).build()
+              .setEffects(Effects(if (sounds(c)) clipAudioFx(trim, i == o.clips.lastIndex, i == 0) else emptyList(), fx)).build()
           )
         }
       }

@@ -21,6 +21,8 @@ type Props = {
   sel: Sel;
   onSel: (s: Sel) => void;
   onMoveClip: (id: string, d: Drop) => void;
+  /** Canastita de un espacio vacío. */
+  onCloseGap: (id: string) => void;
   /** Al soltar un borde de una pieza. */
   onTrimClip: (id: string, side: 'start' | 'end', src: number) => void;
   /** Mover o acortar un audio o una capa: inicio y largo nuevos (y cuánto se le quitó por delante). */
@@ -248,7 +250,7 @@ export default function Timeline(p: Props) {
   const title = lift?.type === 'clip' ? 'Suéltala donde la quieras'
     : selClip ? `${selClip.kind === 'gap' ? 'Espacio vacío' : selClip.kind === 'image' ? 'Imagen' : clips.length > 1 ? `Parte ${selIndex + 1} de ${clips.length}` : 'Duración'} · ${fmtTime(shown, 2)}`
     : selItem ? `${selItem.it.label.slice(0, 22)} · desde ${fmtTime(lift?.id === selItem.it.id ? lift.at : selItem.it.at, 2)}`
-    : `${clips.length > 1 ? `${clips.length} partes · ` : ''}${fmtTime(all, 2)}`;
+    : clips.length > 1 ? 'Mantén presionada una parte para moverla' : 'Toca el video para acortarlo';
 
   const zoomTo = (f: number) => setZoom((z) => Math.max(0.25, Math.min(12, z * f)));
 
@@ -282,11 +284,22 @@ export default function Timeline(p: Props) {
               {clips.map((c, i) => (
                 <Grab key={c.id} onTap={() => p.onSel({ type: 'clip', id: c.id })} onLift={(fx) => startLift('clip', c.id, fx)} onDrag={(fx) => liftRef.current && setL(place(liftRef.current, fx))} onEnd={endLift}
                   style={[st.clip, box(c.id, startOf(clips, i), len(c)), c.kind === 'gap' && st.gap, selClip && trim && c.id !== selClip.id && { opacity: 0.5 }, lift?.id === c.id && { opacity: 0.3 }]}>
-                  {c.kind === 'gap' ? <Text style={st.gapText} numberOfLines={1}>Vacío</Text> : <Thumb c={c} mainUri={p.mainUri} />}
+                  {c.kind !== 'gap' && <Thumb c={c} mainUri={p.mainUri} />}
                   {c.muted && !isStill(c) && <View style={st.muted}><Icon name="mute" size={12} /></View>}
                 </Grab>
               ))}
               {selClip && !lift && <Frame box={box(selClip.id, startOf(clips, selIndex), len(selClip))} height={H} handles={handles} />}
+              {/* Quitar el espacio. Va aparte para que quepa aunque el espacio sea muy corto. */}
+              {!lift && !trim && clips.length > 1 && clips.map((c, i) => {
+                if (c.kind !== 'gap') return null;
+                const b = box(c.id, startOf(clips, i), len(c));
+                const w = Math.max(30, Math.min(48, b.width));
+                return (
+                  <Pressable key={`x${c.id}`} accessibilityLabel="Quitar espacio" onPress={() => p.onCloseGap(c.id)} style={[st.bin, { width: w, left: b.left + (b.width - w) / 2 }]}>
+                    <Icon name="trash" size={20} />
+                  </Pressable>
+                );
+              })}
               {mark}
             </View>
             {laneCount > 0 && (
@@ -390,6 +403,7 @@ const st = StyleSheet.create({
   clip: { position: 'absolute', top: 0, height: H, borderRadius: 7, backgroundColor: '#2E2E2E', overflow: 'hidden', borderRightWidth: 2, borderColor: C.bg },
   gap: { backgroundColor: '#0A0A0A', borderWidth: 1, borderRightWidth: 1, borderColor: '#4A4A4A', borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
   gapText: { color: C.dim, fontSize: 11 },
+  bin: { position: 'absolute', top: 0, height: H, alignItems: 'center', justifyContent: 'center', zIndex: 3 },
   muted: { position: 'absolute', right: 4, bottom: 4 },
   item: { position: 'absolute', height: ROW, borderRadius: 6, backgroundColor: '#3A3A3A', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, overflow: 'hidden' },
   layer: { backgroundColor: '#242424', borderWidth: 1, borderColor: '#4A4A4A' },

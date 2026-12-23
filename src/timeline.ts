@@ -1,5 +1,4 @@
 import type { NativeAudio, NativeClip } from '../modules/ghost-native/src';
-import type { Layer } from './layers';
 
 // Línea de tiempo del video. Todo en ms y sin contar la velocidad (el resultado dura total / velocidad).
 // La pista principal son piezas pegadas una tras otra; un espacio vacío es una pieza "gap".
@@ -121,6 +120,21 @@ export function moveClip(cs: Clip[], id: string, d: Drop): Clip[] {
   return insertClip(rest, cs[from], 'index' in d ? { index: d.index > from ? d.index - 1 : d.index } : d);
 }
 
+/** Dónde queda un momento cuando cambian las piezas: sigue a la pieza en la que estaba. */
+export function carry(before: Clip[], after: Clip[], t: number): number {
+  if (t >= total(before)) return Math.max(0, t + total(after) - total(before));
+  const { i, off } = clipAt(before, t);
+  const c = before[i];
+  // Si se dividió, el trozo en el que cayó; si solo cambió de borde, el mismo punto del archivo.
+  const k = after.findIndex((x) => (isStill(c) ? x.id === c.id : x.kind === c.kind && x.uri === c.uri && c.s + off >= x.s - 1 && c.s + off < x.e && (x.id === c.id || !before.some((y) => y.id === x.id))));
+  if (k >= 0) return startOf(after, k) + (isStill(c) ? Math.min(off, len(after[k])) : c.s + off - after[k].s);
+  const same = after.findIndex((x) => x.id === c.id);
+  if (same >= 0) return startOf(after, same) + (after[same].kind === 'gap' ? off : 0);
+  // La pieza ya no está: queda donde empieza la que la seguía.
+  const next = before.slice(i + 1).find((x) => after.some((y) => y.id === x.id));
+  return next ? startOf(after, after.findIndex((y) => y.id === next.id)) : Math.min(t, total(after));
+}
+
 // --- Audios ---
 
 /** Cuánto ocupa un audio en la línea de tiempo. */
@@ -143,8 +157,20 @@ export function splitAudio(as: AudioClip[], id: string, t: number, speed: number
 
 // --- Exportar ---
 
+/** b sigue justo donde termina a, en el mismo archivo. */
+export const follows = (a: Clip | undefined, b: Clip) => !!a && !isStill(a) && a.kind === b.kind && a.uri === b.uri && Math.abs(a.e - b.s) < 2;
+
+/** Lo dividido que quedó seguido se exporta entero: así no hay corte que se note. */
+const joined = (cs: Clip[]) =>
+  cs.reduce<Clip[]>((out, c) => {
+    const last = out[out.length - 1];
+    if (follows(last, c) && !!last.muted === !!c.muted) out[out.length - 1] = { ...last, e: c.e };
+    else out.push(c);
+    return out;
+  }, []);
+
 export const clipsForExport = (cs: Clip[], mainDur: number): NativeClip[] =>
-  cs.map((c) => ({
+  joined(cs).map((c) => ({
     kind: c.kind,
     uri: c.uri ?? '',
     startMs: c.s,
@@ -153,18 +179,16 @@ export const clipsForExport = (cs: Clip[], mainDur: number): NativeClip[] =>
     muted: !!c.muted,
   }));
 
-/** Los audios que suenan entre `from` y `to`, con tiempos del resultado. */
-export function audiosForExport(as: AudioClip[], mainUri: string, speed: number, all: number, from = 0, to = all): NativeAudio[] {
+/** Los audios, con tiempos del resultado y sin pasarse del final. */
+export function audiosForExport(as: AudioClip[], mainUri: string, speed: number, all: number): NativeAudio[] {
   return as.flatMap((a) => {
-    const a0 = Math.max(from, a.at);
-    const a1 = Math.min(to, a.at + audioLen(a, speed, all));
-    if (a1 - a0 < 10 || !a.vol) return [];
-    const skip = (a0 - a.at) * audioRate(a, speed);
+    const length = Math.min(all - a.at, audioLen(a, speed, all));
+    if (length < 10 || !a.vol) return [];
     return [{
       uri: a.uri || mainUri,
-      atMs: (a0 - from) / speed,
-      lenMs: (a1 - a0) / speed,
-      startMs: a.loop ? a.s : a.s + skip,
+      atMs: a.at / speed,
+      lenMs: length / speed,
+      startMs: a.s,
       endMs: a.e,
       speed: a.own ? speed : 1,
       volume: a.vol,
@@ -172,14 +196,6 @@ export function audiosForExport(as: AudioClip[], mainUri: string, speed: number,
     }];
   });
 }
-
-/** Las capas que se ven entre `from` y `to`, corridas para que `from` sea 0. */
-export const layersBetween = (ls: Layer[], from: number, to: number) =>
-  ls.flatMap((l) => {
-    if (l.at === undefined || l.len === undefined) return [l];
-    if (l.at + l.len <= from || l.at >= to) return [];
-    return [{ ...l, at: l.at - from }];
-  });
 
 // --- Cortes exactos ---
 
