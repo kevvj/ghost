@@ -2,7 +2,7 @@
 // Coordenadas en "unidades de lienzo": el ancho del lienzo mide 1000 (el alto, lo que corresponda).
 // Así lo mismo se dibuja igual en la vista previa (SVG) y al exportar (Canvas nativo).
 
-export type LayerKind = 'text' | 'rect' | 'round' | 'circle' | 'arrow' | 'arrowThin' | 'arrowBoth' | 'line' | 'tri' | 'star' | 'heart';
+export type LayerKind = 'text' | 'rect' | 'round' | 'circle' | 'arrow' | 'arrowThin' | 'arrowBoth' | 'line' | 'tri' | 'star' | 'heart' | 'image';
 
 export type Layer = {
   id: string;
@@ -21,6 +21,11 @@ export type Layer = {
   sw?: number;
   /** Movimiento (en fotos sale como video o GIF). */
   anim?: Anim;
+  /** Solo image: el archivo. */
+  uri?: string;
+  /** Solo video: cuándo aparece y cuánto dura, en ms de la línea de tiempo. Sin esto se ve siempre. */
+  at?: number;
+  len?: number;
 };
 
 export type Anim = '' | 'pulse' | 'spin' | 'nudge' | 'blink' | 'shake' | 'pop';
@@ -180,6 +185,12 @@ export function newLayer(kind: LayerKind, frameH: number, fill = false, anim: An
   }
 }
 
+/** Imagen encima: a la mitad del ancho y sin pasarse de alto. */
+export function imageLayer(uri: string, iw: number, ih: number, frameH: number): Layer {
+  const k = Math.min(500 / iw, (frameH * 0.6) / ih);
+  return { ...newLayer('rect', frameH), kind: 'image', uri, w: iw * k, h: ih * k };
+}
+
 /** Ajuste del contenido dentro del lienzo (como "contain"), con zoom y centro opcional. */
 export function fitPlace(contentAspect: number, frameAspect: number, zoom = 1, center = { x: 0.5, y: 0.5 }): Place {
   let w = 1;
@@ -192,12 +203,16 @@ export function fitPlace(contentAspect: number, frameAspect: number, zoom = 1, c
 }
 
 /** Lo que recibe el módulo nativo para dibujar las capas. */
-export function layersForExport(layers: Layer[]) {
+export function layersForExport(layers: Layer[], speed = 1) {
   return layers.map((l) => ({
     kind: l.kind,
     cx: l.cx,
     cy: l.cy,
     rot: l.rot,
+    uri: l.uri ?? '',
+    h: l.h,
+    fromMs: (l.at ?? 0) / speed,
+    toMs: l.at === undefined || l.len === undefined ? -1 : (l.at + l.len) / speed,
     path: l.kind === 'text' ? '' : shapePath(l),
     fill: isFilled(l),
     color: l.color,

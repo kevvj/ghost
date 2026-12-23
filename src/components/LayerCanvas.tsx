@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GestureResponderEvent, PanResponder, PanResponderGestureState, Pressable, Text, View } from 'react-native';
+import { GestureResponderEvent, Image, PanResponder, PanResponderGestureState, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { animAt, isFilled, Layer, shapePath, SW } from '../layers';
 import { Icon } from './Icon';
@@ -18,6 +18,8 @@ type Props = {
   onDelete: (id: string) => void;
   /** Solo video: segundo actual para animar las capas con movimiento. */
   clock?: () => number;
+  /** Solo video: momento de la línea de tiempo (ms), para las capas que aparecen y se van. */
+  time?: () => number;
 };
 
 /** Capas sobre el lienzo. Con el dedo: mover; esquina: tamaño y giro; lados: estirar; ✕: borrar. */
@@ -28,25 +30,31 @@ export default function LayerCanvas(p: Props) {
   const clockRef = useRef(p.clock);
   clockRef.current = p.clock;
   const animated = !!p.clock && p.layers.some((l) => l.anim);
+  const timeRef = useRef(p.time);
+  timeRef.current = p.time;
+  const timed = !!p.time && p.layers.some((l) => l.at !== undefined);
+  const [ms, setMs] = useState(0);
   const [t, setT] = useState(0);
   useEffect(() => {
-    if (!animated) return;
+    if (!animated && !timed) return;
     let id = 0;
     let last = 0;
     const loop = (now: number) => {
       if (now - last > 33) {
         last = now;
-        setT(clockRef.current?.() ?? 0);
+        if (animated) setT(clockRef.current?.() ?? 0);
+        if (timed) setMs(timeRef.current?.() ?? 0);
       }
       id = requestAnimationFrame(loop);
     };
     id = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(id);
-  }, [animated]);
+  }, [animated, timed]);
+  const visible = (l: Layer) => !timed || l.at === undefined || l.len === undefined || l.id === p.selected || (ms >= l.at && ms < l.at + l.len);
   return (
     <View ref={root} pointerEvents={p.interactive ? 'box-none' : 'none'} style={{ position: 'absolute', left: 0, top: 0, width: p.width, height: p.height }}>
       {p.interactive && <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={() => p.onSelect(null)} />}
-      {p.layers.map((l) => (
+      {p.layers.filter(visible).map((l) => (
         <LayerItem
           key={l.id}
           layer={l}
@@ -196,6 +204,8 @@ function LayerItem(props: ItemProps) {
       >
         {isText ? (
           <Text style={{ color: l.color, fontSize: size, lineHeight: size * 1.25, fontWeight: '700', textAlign: 'center', includeFontPadding: false }}>{l.text}</Text>
+        ) : l.kind === 'image' ? (
+          <Image source={{ uri: l.uri }} style={{ width: bw, height: bh }} resizeMode="stretch" fadeDuration={0} />
         ) : (
           <ShapeSvg layer={l} k={k} bw={bw} bh={bh} />
         )}

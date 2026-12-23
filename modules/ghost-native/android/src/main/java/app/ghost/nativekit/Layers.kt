@@ -29,6 +29,15 @@ class LayerData : Record {
   @Field var w: Double = 0.0
   /** Movimiento: pulse, spin, nudge, blink, shake, pop. */
   @Field var anim: String = ""
+  /** Solo kind = "image": archivo y alto (unidades de lienzo). */
+  @Field var uri: String = ""
+  @Field var h: Double = 0.0
+  /** Cuándo se ve, en ms del resultado. toMs < 0 = siempre. */
+  @Field var fromMs: Double = 0.0
+  @Field var toMs: Double = -1.0
+
+  val timed get() = toMs >= 0
+  fun visibleAt(t: Double) = !timed || (t * 1000 >= fromMs - 1 && t * 1000 < toMs - 1)
 }
 
 class ComposeOptions : Record {
@@ -70,7 +79,9 @@ object Layers {
   fun draw(canvas: Canvas, w: Int, layers: List<LayerData>, t: Double? = null) {
     val s = w / 1000f
     for (l in layers) {
-      val a = if (t != null && l.anim.isNotEmpty()) animAt(l.anim, t, if (l.kind == "text") 0.0 else l.w) else null
+      if (t != null && !l.visibleAt(t)) continue
+      // El movimiento arranca cuando aparece la capa.
+      val a = if (t != null && l.anim.isNotEmpty()) animAt(l.anim, if (l.timed) maxOf(0.0, t - l.fromMs / 1000) else t, if (l.kind == "text") 0.0 else l.w) else null
       if (a != null && (!a.show || a.s <= 0.001)) continue
       canvas.save()
       canvas.translate((l.cx * s).toFloat(), (l.cy * s).toFloat())
@@ -80,9 +91,21 @@ object Layers {
         canvas.translate(a.dx.toFloat(), 0f)
         canvas.scale(a.s.toFloat(), a.s.toFloat())
       }
-      if (l.kind == "text") drawText(canvas, l) else drawShape(canvas, l)
+      when (l.kind) {
+        "text" -> drawText(canvas, l)
+        "image" -> drawImage(canvas, l)
+        else -> drawShape(canvas, l)
+      }
       canvas.restore()
     }
+  }
+
+  private val images = android.util.LruCache<String, Bitmap>(6)
+
+  private fun drawImage(canvas: Canvas, l: LayerData) {
+    val b = images.get(l.uri) ?: android.graphics.BitmapFactory.decodeFile(android.net.Uri.parse(l.uri).path)?.also { images.put(l.uri, it) } ?: return
+    val r = RectF((-l.w / 2).toFloat(), (-l.h / 2).toFloat(), (l.w / 2).toFloat(), (l.h / 2).toFloat())
+    canvas.drawBitmap(b, null, r, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
   }
 
   private fun drawShape(canvas: Canvas, l: LayerData) {

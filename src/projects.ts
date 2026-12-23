@@ -49,7 +49,20 @@ export function onProjects(cb: (p: Project[]) => void) {
   return () => listeners.delete(cb);
 }
 
+/** Guarda un archivo añadido al proyecto (imagen, video o audio) junto a los suyos. */
+export async function addAsset(id: string, uri: string): Promise<string> {
+  ensureDir();
+  const ext = (uri.split('?')[0].split('.').pop() || 'bin').toLowerCase().slice(0, 5);
+  const to = new File(dir, `${id}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}.${ext}`);
+  await new File(uri).copy(to);
+  return to.uri;
+}
+
 function removeFiles(p: Project) {
+  // Lo añadido lleva el id del proyecto delante.
+  try {
+    if (dir.exists) for (const f of dir.list()) if (f instanceof File && f.name.startsWith(`${p.id}-`)) f.delete();
+  } catch {}
   for (const uri of [p.file.uri, p.thumb]) {
     if (uri && uri.includes('/proyectos/')) {
       try { new File(uri.split('?')[0]).delete(); } catch {}

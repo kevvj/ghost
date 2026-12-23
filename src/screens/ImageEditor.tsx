@@ -1,6 +1,6 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Checker, Placer } from '../components/Frame';
@@ -8,9 +8,9 @@ import { Icon } from '../components/Icon';
 import LayerCanvas from '../components/LayerCanvas';
 import LayerPanel from '../components/LayerPanel';
 import { Btn, Chip, Chips, Header, Tabs } from '../components/ui';
-import { ANIM_LOOP_S, fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
-import { outPath } from '../media';
-import { Project, saveEdits } from '../projects';
+import { ANIM_LOOP_S, fitPlace, FULL_PLACE, imageLayer, Layer, layersForExport, Place } from '../layers';
+import { normalizeImage, outPath, pickImage } from '../media';
+import { addAsset, Project, saveEdits } from '../projects';
 import { ASPECTS, C } from '../theme';
 import { useExporter } from '../useExporter';
 
@@ -104,6 +104,19 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
   const fwd = fw * k;
   const fhd = fh * k;
   const k2 = (eff.w * fwd) / ow; // escala del contenido en pantalla
+
+  const addImage = async () => {
+    const f = await pickImage();
+    if (!f) return;
+    try {
+      const im = await normalizeImage(f.uri);
+      const l = imageLayer(await addAsset(project.id, im.uri), im.w, im.h, (1000 * fh) / fw);
+      setLayers((ls) => [...ls, l]);
+      setSelected(l.id);
+    } catch (err: any) {
+      Alert.alert('No se pudo añadir', String(err?.message ?? err));
+    }
+  };
 
   const changeTab = (t: string) => {
     if (t === 'crop') setCropEditing(isFull(crop) && !canvas);
@@ -212,7 +225,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
   return (
     <View style={{ flex: 1 }}>
       <Header title="Foto" onBack={onBack} right={<Btn primary label="Guardar" onPress={save} />} />
-      <View style={st.stage} onLayout={(ev) => setBox({ w: ev.nativeEvent.layout.width - 24, h: ev.nativeEvent.layout.height - 24 })}>
+      <Pressable style={st.stage} onPress={() => setSelected(null)} onLayout={(ev) => setBox({ w: ev.nativeEvent.layout.width - 24, h: ev.nativeEvent.layout.height - 24 })}>
         {k > 0 && (
           <View style={{ width: fwd, height: fhd, overflow: editingCrop ? 'visible' : 'hidden', backgroundColor: canvas && bg ? bg : 'transparent' }}>
             {canvas && !bg && <Checker width={fwd} height={fhd} />}
@@ -261,7 +274,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
             <Text style={st.appliedText}>Encuadre aplicado</Text>
           </View>
         )}
-      </View>
+      </Pressable>
 
       <View style={st.panel}>
         {tab === 'crop' &&
@@ -310,7 +323,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
               </View>
             </View>
           ))}
-        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations />}
+        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations onImage={addImage} />}
         {tab === 'rotate' && (
           <View style={st.row}>
             <Btn

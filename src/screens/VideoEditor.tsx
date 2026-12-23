@@ -1,21 +1,25 @@
-import { useEvent, useEventListener } from 'expo';
-import { useAudioPlayer } from 'expo-audio';
+import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoPlayer, VideoView } from 'expo-video';
-import { ReactNode, useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Alert, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Placer } from '../components/Frame';
 import { Icon } from '../components/Icon';
 import LayerCanvas from '../components/LayerCanvas';
 import LayerPanel from '../components/LayerPanel';
-import { fitPlace, FULL_PLACE, Layer, layersForExport, Place } from '../layers';
-import TrimBar from '../components/TrimBar';
+import { fitPlace, FULL_PLACE, imageLayer, Layer, layersForExport, Place } from '../layers';
+import Timeline, { Sel } from '../components/Timeline';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
-import { outPath, Picked, pickAudio } from '../media';
-import { cutNear, cutsOf, MIN_PART, Part, partAt, playback, split, toOutput, total } from '../parts';
-import { Project, refreshThumb, saveEdits } from '../projects';
+import { normalizeImage, outPath, pickAudio, pickImage, pickMedia } from '../media';
+import { Playback } from '../playback';
+import { addAsset, Project, refreshThumb, saveEdits } from '../projects';
 import { ASPECTS, C, fmtTime } from '../theme';
+import { useHistorial } from '../historial';
+import {
+  AudioClip, audioLen, audiosForExport, Clip, clipAt, clipsForExport, cutNear, cutsOf, dropAt, IMAGE_MS, insertClip, isStill, layersBetween, len, limit,
+  MIN_PART, moveClip, newId, removeClip, splitAudio, splitClips, startOf, total,
+} from '../timeline';
 import { useExporter } from '../useExporter';
 
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
@@ -44,59 +48,31 @@ const TABS = [
 
 type Media = { w: number; h: number; dur: number; hasAudio: boolean };
 
-/** Reproduce en bucle solo lo que queda, saltando lo quitado. No guarda estado: no redibuja nada. */
-function LoopGuard({ player, parts, dur }: { player: VideoPlayer; parts: Part[]; dur: number }) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const live = useRef({ parts, dur });
-  live.current = { parts, dur };
-  const check = () => {
-    clearTimeout(timer.current);
-    if (!player.playing || !live.current.dur) return;
-    const { to, left } = playback(live.current.parts, player.currentTime * 1000, live.current.dur);
-    if (to !== null) player.currentTime = to / 1000;
-    // El aviso llega cada 100 ms: si el corte cae antes del próximo, se espera justo hasta ahí.
-    else if (left / player.playbackRate < 150) timer.current = setTimeout(check, Math.max(3, left / player.playbackRate));
-  };
-  useEventListener(player, 'timeUpdate', check);
-  // Hay archivos que duran menos de lo que dicen: si se acaba antes, vuelve al inicio igual.
-  useEventListener(player, 'playToEnd', () => {
-    player.currentTime = live.current.parts[0].s / 1000;
-    player.play();
-  });
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return null;
-}
+const useTime = (engine: Playback) => useSyncExternalStore(engine.subscribe, engine.getT);
 
-/** Posición actual: solo la usan los componentes que la muestran. */
-function usePosition(player: VideoPlayer) {
-  const [pos, setPos] = useState(0);
-  useEventListener(player, 'timeUpdate', ({ currentTime }) => setPos(currentTime * 1000));
-  return pos;
-}
+type Undo = { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
 
-function PlayBar({ player, playing, parts }: { player: VideoPlayer; playing: boolean; parts: Part[] }) {
-  const pos = usePosition(player);
-  const start = parts[0].s;
-  const end = parts[parts.length - 1].e;
-  const toggle = () => {
-    if (playing) return player.pause();
-    if (pos >= end - 100 || pos < start) player.currentTime = start / 1000;
-    player.play();
-  };
+function PlayBar({ engine, clips, history, onOutside }: { engine: Playback; clips: Clip[]; history: Undo; onOutside: () => void }) {
+  const pos = useTime(engine);
+  const playing = useSyncExternalStore(engine.subscribe, engine.getPlaying);
+  const toggle = () => (playing ? engine.pause() : engine.play());
   return (
-    <View style={st.playBar}>
+    <Pressable style={st.playBar} onPress={onOutside}>
       <Pressable onPress={toggle} hitSlop={14} style={st.playBtn}>
         <Icon name={playing ? 'pause' : 'play'} size={20} color={C.onAccent} />
       </Pressable>
       <Text style={st.clock}>
-        {fmtTime(toOutput(parts, pos))} / {fmtTime(total(parts))}
+        {fmtTime(pos)} / {fmtTime(total(clips))}
       </Text>
-    </View>
+      <View style={st.undo}>
+        <Tool icon="undo" label="Deshacer" onPress={history.undo} disabled={!history.canUndo} />
+        <Tool icon="redo" label="Rehacer" onPress={history.redo} disabled={!history.canRedo} />
+      </View>
+    </Pressable>
   );
 }
 
 type Target = 'start' | 'line' | 'end';
-const TARGETS: Record<Target, string> = { start: 'Inicio', line: 'Línea', end: 'Final' };
 
 /** Botón de solo icono de la barra de corte. */
 function Tool({ icon, label, onPress, onHold, onHoldEnd, disabled }: { icon: any; label: string; onPress: () => void; onHold?: () => void; onHoldEnd?: () => void; disabled?: boolean }) {
@@ -116,89 +92,32 @@ function Tool({ icon, label, onPress, onHold, onHoldEnd, disabled }: { icon: any
   );
 }
 
-function TrimPanel(props: { uri: string; player: VideoPlayer; playing: boolean; dur: number; parts: Part[]; sel: number; onParts: (ps: Part[], sel: number) => void }) {
-  const { player, parts, sel, dur, onParts } = props;
-  const pos = usePosition(player);
-  const [target, setTarget] = useState<Target>('line');
-  const edited = parts.length > 1 || parts[0].s > 0 || parts[0].e < dur - 1;
-  // Para deshacer: cómo estaba antes de cada cambio. Los toques seguidos al mismo lado cuentan como uno.
-  const history = useRef<{ parts: Part[]; sel: number }[]>([]);
-  const lastEdit = useRef('');
-  const remember = (what: string) => {
-    if (what.startsWith('nudge') && what === lastEdit.current) return;
-    lastEdit.current = what;
-    history.current.push(live.current);
-  };
-  const live = useRef({ parts, sel });
-  live.current = { parts, sel };
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+type ToolsProps = {
+  engine: Playback;
+  clips: Clip[];
+  audios: AudioClip[];
+  sel: Sel;
+  speed: number;
+  /** Mueve lo elegido n fotogramas. */
+  nudge: (what: Target, n: number) => Promise<unknown>;
+  onDivide: () => void;
+  onRemove: () => void;
+  onAdd: () => void;
+  onDetach: () => void;
+  onUnmute: () => void;
+  onVolume: () => void;
+};
 
-  const apply = (ps: Part[], i: number) => {
-    live.current = { parts: ps, sel: i };
-    onParts(ps, i);
-  };
-  const seek = (ms: number) => (player.currentTime = ms / 1000);
-  // Uno a la vez: así varios toques seguidos se suman bien.
-  const enqueue = (job: () => Promise<void>) => (queue.current = queue.current.then(job).catch(() => {}));
-
-  /** Cortes posibles cerca de `ms`, según los fotogramas reales del video. */
-  const cutsNear = async (ms: number, span: number) => {
-    const frames = (await Ghost?.frameTimes?.(props.uri, ms - span, ms + span).catch(() => [])) ?? [];
-    return frames.length ? cutsOf(frames, dur) : null;
-  };
-
-  /** Mueve lo elegido `n` fotogramas (0 = pegarlo al más cercano) y muestra el resultado. */
-  const nudge = (what: Target, n: number) =>
-    enqueue(async () => {
-      if (n) player.pause();
-      const p = live.current.parts[live.current.sel];
-      const from = what === 'start' ? p.s : what === 'end' ? p.e : player.currentTime * 1000;
-      const cuts = await cutsNear(from, 300 + Math.abs(n) * 70);
-      if (!cuts) return;
-      const to = cutNear(cuts, from, n);
-      if (what === 'line') return void seek(Math.min(to, cutNear(cuts, dur, -1)));
-      const { parts: ps, sel: i } = live.current;
-      const min = ps[i - 1]?.e ?? 0;
-      const max = ps[i + 1]?.s ?? dur;
-      const next = what === 'start' ? { s: to, e: ps[i].e } : { s: ps[i].s, e: to };
-      if (next.s < min || next.e > max || next.e - next.s < MIN_PART) return;
-      if (n) remember(`nudge-${what}-${i}`);
-      apply(ps.map((x, k) => (k === i ? next : x)), i);
-      // En el final se ve el último fotograma que queda, no el primero que se quita.
-      seek(what === 'start' ? to : cutNear(cuts, to, -1));
-    });
-
-  const divide = () =>
-    enqueue(async () => {
-      const now = player.currentTime * 1000;
-      const cuts = await cutsNear(now, 300);
-      const ms = cuts ? cutNear(cuts, now) : now;
-      const next = split(live.current.parts, ms);
-      if (!next) return;
-      remember('divide');
-      apply(next, partAt(next, ms));
-      seek(ms);
-      setTarget('line');
-    });
-
-  const remove = () => {
-    const next = parts.filter((_, i) => i !== sel);
-    const n = Math.min(sel, next.length - 1);
-    remember('remove');
-    apply(next, n);
-    seek(next[n].s);
-  };
-
-  const undo = () => {
-    const same = (a: Part[]) => JSON.stringify(a) === JSON.stringify(live.current.parts);
-    lastEdit.current = '';
-    let prev = history.current.pop();
-    while (prev && same(prev.parts)) prev = history.current.pop();
-    // Un proyecto reabierto no trae historial: vuelve al video completo.
-    if (!prev) prev = { parts: [{ s: 0, e: dur }], sel: 0 };
-    player.pause();
-    apply(prev.parts, prev.sel);
-  };
+/** Botones de lo elegido, ajuste fino de a un fotograma, dividir y añadir. */
+function TrimTools(p: ToolsProps) {
+  const { engine, clips, sel } = p;
+  const pos = useTime(engine);
+  const playing = useSyncExternalStore(engine.subscribe, engine.getPlaying);
+  const [picked, setTarget] = useState<Target>('line');
+  const clip = sel?.type === 'clip' ? clips.find((c) => c.id === sel.id) : undefined;
+  const audio = sel?.type === 'audio' ? p.audios.find((a) => a.id === sel.id) : undefined;
+  const target = sel ? picked : 'line';
+  useEffect(() => setTarget('line'), [sel?.id]);
 
   // Mantener presionado: avanza de a 3 fotogramas.
   const holding = useRef<ReturnType<typeof setInterval>>(undefined);
@@ -208,53 +127,39 @@ function TrimPanel(props: { uri: string; player: VideoPlayer; playing: boolean; 
     holding.current = setInterval(() => {
       if (busy.current) return;
       busy.current = true;
-      nudge(target, dir * 3).finally(() => (busy.current = false));
+      p.nudge(target, dir * 3).finally(() => (busy.current = false));
     }, 80);
   };
   const release = () => clearInterval(holding.current);
   useEffect(() => release, []);
 
   // Dividir solo sale en pausa y con la línea en un punto donde se puede.
-  const canDivide = !props.playing && split(parts, pos) !== null;
-
-  const at = target === 'start' ? parts[sel].s : target === 'end' ? parts[sel].e : pos;
+  const canDivide = !playing && sel?.type !== 'layer' && (audio ? splitAudio(p.audios, audio.id, pos, p.speed, total(clips)) : splitClips(clips, pos)) !== null;
+  const name = target === 'line' ? 'Línea' : target === 'end' ? 'Final' : clip ? 'Inicio' : 'Mover';
 
   return (
-    <View style={{ gap: 12 }}>
-      <TrimBar
-        durationMs={dur}
-        start={parts[sel].s}
-        end={parts[sel].e}
-        parts={parts}
-        selected={sel}
-        position={pos}
-        onChange={(s, e) => apply(parts.map((p, i) => (i === sel ? { s, e } : p)), sel)}
-        onSeek={seek}
-        onGrab={(side) => {
-          player.pause();
-          remember('drag');
-          setTarget(side);
-        }}
-        onRelease={(side) => nudge(side, 0)}
-        onTap={(ms) => {
-          setTarget('line');
-          const i = partAt(parts, ms);
-          if (i >= 0 && i !== sel) apply(parts, i);
-        }}
-      />
-      <View style={st.tools}>
-        <View style={st.side}>
-          <Tool icon="undo" label="Deshacer" onPress={undo} disabled={!edited && !history.current.length} />
-          {parts.length > 1 && <Tool icon="trash" label="Quitar parte" onPress={remove} />}
-        </View>
-        {/* Ajuste fino: un fotograma por toque. Tocar el nombre cambia entre inicio, línea y final. */}
-        <Tool icon="left" label="Fotograma anterior" onPress={() => nudge(target, -1)} onHold={() => hold(-1)} onHoldEnd={release} />
-        <Pressable hitSlop={8} style={st.fineAt} onPress={() => setTarget(target === 'start' ? 'line' : target === 'line' ? 'end' : 'start')}>
-          <Text style={st.fineHint}>{TARGETS[target]}</Text>
-          <Text style={st.fineText}>{fmtTime(at, 2)}</Text>
-        </Pressable>
-        <Tool icon="right" label="Fotograma siguiente" onPress={() => nudge(target, 1)} onHold={() => hold(1)} onHoldEnd={release} />
-        <View style={[st.side, { justifyContent: 'flex-end' }]}>{canDivide && <Tool icon="cut" label="Dividir" onPress={divide} />}</View>
+    <View style={st.tools}>
+      <View style={st.side}>
+        {sel && (!clip || clips.length > 1) && <Tool icon="trash" label={clip?.kind === 'gap' ? 'Cerrar espacio' : 'Borrar'} onPress={p.onRemove} />}
+        {clip && !isStill(clip) && clip.hasAudio !== false &&
+          (clip.muted ? <Tool icon="mute" label="Devolver el sonido" onPress={p.onUnmute} /> : <Tool icon="unlink" label="Separar el sonido" onPress={p.onDetach} />)}
+        {audio && (
+          <Pressable accessibilityLabel="Volumen" onPress={p.onVolume} style={st.tool}>
+            <Icon name={audio.vol ? 'volume' : 'mute'} size={18} />
+            <Text style={st.vol}>{Math.round(audio.vol * 100)}%</Text>
+          </Pressable>
+        )}
+      </View>
+      {/* Ajuste fino: un fotograma por toque. Tocar el nombre cambia lo que se mueve. */}
+      <Tool icon="left" label="Fotograma anterior" onPress={() => p.nudge(target, -1)} onHold={() => hold(-1)} onHoldEnd={release} />
+      <Pressable hitSlop={8} style={st.fineAt} disabled={!sel} onPress={() => setTarget(target === 'start' ? 'line' : target === 'line' ? 'end' : 'start')}>
+        <Text style={st.fineHint}>{name}</Text>
+        <Text style={st.fineText}>{fmtTime(pos, 2)}</Text>
+      </Pressable>
+      <Tool icon="right" label="Fotograma siguiente" onPress={() => p.nudge(target, 1)} onHold={() => hold(1)} onHoldEnd={release} />
+      <View style={[st.side, { justifyContent: 'flex-end' }]}>
+        {canDivide && <Tool icon="cut" label="Dividir" onPress={p.onDivide} />}
+        <Tool icon="plus" label="Añadir archivo" onPress={p.onAdd} />
       </View>
     </View>
   );
@@ -274,6 +179,8 @@ type PreviewProps = {
   onPlace: (p: Place) => void;
   onCrop: (r: CropRect) => void;
   onTap: () => void;
+  engine: Playback;
+  clips: Clip[];
   children?: ReactNode;
 };
 
@@ -281,6 +188,8 @@ type Geom = { c: CropRect; cw: number; ch: number; rot: number; fwd: number; fhd
 
 function Preview(p: PreviewProps) {
   const { g } = p;
+  const shownId = useSyncExternalStore(p.engine.subscribe, p.engine.getShown);
+  const shown = p.clips.find((c) => c.id === shownId);
   return (
     <Pressable onPress={g.editingCrop || p.canvasEditing ? undefined : p.onTap} disabled={g.editingCrop || p.canvasEditing}>
       <View style={{ width: g.fwd, height: g.fhd, backgroundColor: p.canvas && p.bg ? p.bg : '#000', overflow: g.editingCrop ? 'visible' : 'hidden' }}>
@@ -309,6 +218,21 @@ function Preview(p: PreviewProps) {
             {g.editingCrop && <CropBox width={p.media.w * g.k2} height={p.media.h * g.k2} rect={p.crop} aspect={p.cropAspect} onChange={p.onCrop} />}
           </View>
         </Placer>
+        {/* Otro video, una imagen o un espacio vacío: tapan todo el lienzo. Los videos siempre están montados
+            (si no, arrancan antes de tener dónde pintarse y se ven negros). */}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: !g.editingCrop && shown && shown.kind !== 'main' ? 1 : 0 }]}>
+          {shown?.kind === 'image' && <Image source={{ uri: shown.uri }} style={{ width: g.fwd, height: g.fhd }} resizeMode="contain" fadeDuration={0} />}
+          {[...new Map(p.clips.filter((c) => c.kind === 'video').map((c) => [c.uri, c])).values()].map((c) => (
+            <VideoView
+              key={c.uri}
+              player={p.engine.playerOf(c)!}
+              nativeControls={false}
+              contentFit="contain"
+              surfaceType="textureView"
+              style={{ position: 'absolute', width: g.fwd, height: g.fhd, opacity: shown?.kind === 'video' && shown.uri === c.uri ? 1 : 0 }}
+            />
+          ))}
+        </View>
         {!g.editingCrop && p.children}
       </View>
     </Pressable>
@@ -316,24 +240,29 @@ function Preview(p: PreviewProps) {
 }
 
 export default function VideoEditor({ project, onBack }: { project: Project; onBack: () => void }) {
-  const file = project.file;
+  // La copia propia del archivo llega un poco después: aquí se sigue con el que se abrió.
+  const [file] = useState(project.file);
   const e = project.edits;
-  const player = useVideoPlayer(file.uri, (p) => {
-    p.timeUpdateEventInterval = 0.1;
-    if (e.start) p.currentTime = e.start / 1000;
-    p.play();
-  });
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  const player = useVideoPlayer(file.uri);
+  const [engine] = useState(() => new Playback());
+  if (!engine.ready) engine.setMain(player);
+  useEffect(() => () => engine.dispose(), []);
 
   const [media, setMedia] = useState<Media>({ w: file.width || 1080, h: file.height || 1920, dur: 0, hasAudio: true });
   const [tab, setTab] = useState('trim');
   // Todo arranca como se dejó la última vez.
-  const [parts, setParts] = useState<Part[]>(e.parts ?? [{ s: e.start ?? 0, e: e.end ?? 0 }]);
-  const [sel, setSel] = useState(0);
-  const start = parts[0].s;
-  const end = parts[parts.length - 1].e;
+  const [clips, setClips] = useState<Clip[]>(
+    e.clips ?? ((e.parts ?? [{ s: e.start ?? 0, e: e.end ?? 0 }]) as { s: number; e: number }[]).map((x) => ({ id: newId(), kind: 'main' as const, s: x.s, e: x.e }))
+  );
+  const [audios, setAudios] = useState<AudioClip[]>(e.audios ?? []);
+  // Proyectos de antes: la música de fondo pasa a ser un audio que se repite.
+  const [oldMusic, setOldMusic] = useState(e.music ?? null);
+  const [sel, setSel] = useState<Sel>(null);
+  const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const all = total(clips);
   // Hasta saber cuánto dura el video, el final es 0.
-  const initEnd = (dur: number) => setParts((ps) => (ps[ps.length - 1].e ? ps : [{ s: ps[0].s, e: dur }]));
+  const initEnd = (dur: number) => setClips((cs) => (total(cs) > 0 ? cs : [{ ...cs[0], e: dur }]));
   const [aspectIdx, setAspectIdx] = useState<number>(e.aspectIdx ?? 0);
   const [borders, setBorders] = useState<boolean>(e.borders ?? false);
   const [crop, setCrop] = useState<CropRect>(e.crop ?? FULL);
@@ -344,31 +273,52 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const [flipV, setFlipV] = useState<boolean>(e.flipV ?? false);
   const [speed, setSpeed] = useState<number>(e.speed ?? 1);
   const [volume, setVolume] = useState<number>(e.volume ?? 1);
-  const [music, setMusic] = useState<Picked | null>(e.music ?? null);
-  const [musicVol, setMusicVol] = useState<number>(e.musicVol ?? 0.8);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [sheet, setSheet] = useState(false);
   const [quality, setQuality] = useState<number>(e.quality ?? 1080);
   const [place, setPlace] = useState<Place | null>(e.place ?? null);
   const [bg, setBg] = useState<string>(e.bg ?? '#000000');
   const [layers, setLayers] = useState<Layer[]>(e.layers ?? []);
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = sel?.type === 'layer' ? sel.id : null;
+  const setSelected = (id: string | null) => setSel(id ? { type: 'layer', id } : null);
 
   // Guardado automático de todo lo que se hace.
   useEffect(() => {
     const t = setTimeout(
-      () => saveEdits(project.id, { parts, start, end, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers }),
+      () => saveEdits(project.id, { clips, audios, music: oldMusic, musicVol: e.musicVol, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, quality, place, bg, layers }),
       400
     );
     return () => clearTimeout(t);
-  }, [parts, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, music, musicVol, quality, place, bg, layers]);
+  }, [clips, audios, oldMusic, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, quality, place, bg, layers]);
+
+  // Deshacer / rehacer: todo lo que se edita (menos la calidad al exportar).
+  const history = useHistorial(
+    project.id,
+    { clips, audios, aspectIdx, borders, crop, rotation, flipH, flipV, speed, volume, place, bg, layers },
+    (v) => {
+      setClips(v.clips);
+      setAudios(v.audios);
+      setAspectIdx(v.aspectIdx);
+      setBorders(v.borders);
+      setCrop(v.crop);
+      setRotation(v.rotation);
+      setFlipH(v.flipH);
+      setFlipV(v.flipV);
+      setSpeed(v.speed);
+      setVolume(v.volume);
+      setPlace(v.place);
+      setBg(v.bg);
+      setLayers(v.layers);
+      setSel((x) => (x && [...v.clips, ...v.audios, ...v.layers].some((y) => y.id === x.id) ? x : null));
+    },
+    all > 0 && !oldMusic
+  );
 
   // Al salir, la miniatura muestra el inicio del corte.
-  const startRef = useRef(start);
-  startRef.current = start;
+  const startRef = useRef(0);
+  startRef.current = clips.find((x) => x.kind === 'main')?.s ?? 0;
   useEffect(() => () => void refreshThumb(project.id, startRef.current), []);
   const exporter = useExporter();
-  const musicPlayer = useAudioPlayer(music?.uri ?? null);
 
   // Datos reales del archivo (tamaño ya girado según los metadatos).
   useEffect(() => {
@@ -394,21 +344,22 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     }
   });
 
+  const ready = box.w > 0; // ya hay dónde pintar
   useEffect(() => {
-    player.playbackRate = speed;
-    player.volume = Math.min(1, volume);
-    player.muted = volume === 0;
-    // Más de 100%: lo sube el módulo nativo (el reproductor solo llega a 1.0).
-    Ghost?.setPreviewGain?.(player, volume).catch(() => {});
-  }, [speed, volume]);
+    if (!ready) return;
+    engine.update({ clips, audios, speed, volume, mainUri: file.uri, mainDur: media.dur });
+  }, [clips, audios, speed, volume, media.dur, ready]);
+  useEffect(() => { if (all > 0 && ready) engine.play(); }, [all > 0 && ready]);
 
   useEffect(() => {
-    if (!music) return;
-    musicPlayer.volume = Math.min(1, musicVol);
-    musicPlayer.loop = true;
-    if (isPlaying) musicPlayer.play();
-    else musicPlayer.pause();
-  }, [isPlaying, music, musicVol]);
+    if (!oldMusic || !all) return;
+    const done = (dur: number) => {
+      if (dur) setAudios((as) => [...as, { id: newId(), uri: oldMusic.uri, name: oldMusic.name, at: 0, s: 0, e: dur, dur, vol: e.musicVol ?? 0.8, loop: true }]);
+      setOldMusic(null);
+    };
+    if (Ghost) Ghost.getInfo(oldMusic.uri).then((i) => done(i.durationMs), () => done(0));
+    else done(0);
+  }, [oldMusic, all > 0]);
 
   const aspect = ASPECTS[aspectIdx].value;
   const r90 = rotation % 180 !== 0;
@@ -434,7 +385,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const changeTab = (k: string) => {
     // Al entrar a Encuadre: si ya hay un recorte se muestra el resultado; si no, se edita.
     if (k === 'crop') setCropEditing(isFull(crop) && !borders);
-    if (k !== 'add') setSelected(null);
+    if (k !== 'add' && k !== 'trim' && k !== 'audio') setSel(null);
     setTab(k);
   };
 
@@ -444,16 +395,215 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     setTimeout(() => setApplied(false), 1600);
   };
 
-  // Tiempo de las animaciones: el del video exportado (desde el inicio del corte, con la velocidad).
+  // Tiempo de las animaciones: el del video exportado (con la velocidad).
   // En pausa siguen moviéndose con el reloj para poder verlas.
-  const animClock = () => (player.playing ? toOutput(parts, player.currentTime * 1000) / 1000 / speed : performance.now() / 1000);
+  const animClock = () => (engine.playing ? engine.t / 1000 / speed : performance.now() / 1000);
 
-  const togglePlay = () => (player.playing ? player.pause() : player.play());
+  /** Tocar fuera: suelta lo elegido. Dice si había algo que soltar. */
+  const deselect = () => {
+    setSel(null);
+    return !!sel;
+  };
+
+  const togglePlay = () => (engine.playing ? engine.pause() : engine.play());
+
+  // --- Línea de tiempo ---
+  const live = useRef({ clips, audios, layers, sel });
+  live.current = { clips, audios, layers, sel };
+  const apply = (next: { clips?: Clip[]; audios?: AudioClip[]; layers?: Layer[]; sel?: Sel }, t?: number) => {
+    live.current = { ...live.current, ...next };
+    if (next.clips) setClips(next.clips);
+    if (next.audios) setAudios(next.audios);
+    if (next.layers) setLayers(next.layers);
+    if (next.sel !== undefined) setSel(next.sel);
+    engine.update({ clips: live.current.clips, audios: live.current.audios, speed, volume, mainUri: file.uri, mainDur: media.dur });
+    if (t !== undefined) engine.seek(t);
+  };
+  // Uno a la vez: así varios toques seguidos se suman bien.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueue = (job: () => Promise<void>) => (queue.current = queue.current.then(job).catch(() => {}));
+
+  const FRAME = 1000 / 30;
+  /** El punto de corte a `n` fotogramas de `src` (según los fotogramas reales del archivo). */
+  const cutFrom = async (c: Clip, src: number, n: number) => {
+    if (isStill(c)) return src + n * FRAME;
+    const span = 300 + Math.abs(n) * 70;
+    const frames = (await Ghost?.frameTimes?.(c.uri || file.uri, src - span, src + span).catch(() => [])) ?? [];
+    return frames.length ? cutNear(cutsOf(frames, limit(c, media.dur)), src, n) : src + n * FRAME;
+  };
+
+  const trimClip = (id: string, side: 'start' | 'end', src: number, n: number) =>
+    enqueue(async () => {
+      const cs = live.current.clips;
+      const i = cs.findIndex((x) => x.id === id);
+      const c = cs[i];
+      if (!c) return;
+      let next: Clip;
+      if (isStill(c)) {
+        const v = src + n * FRAME;
+        next = { ...c, e: Math.max(MIN_PART, side === 'start' ? c.e - v : v) };
+      } else {
+        const to = await cutFrom(c, src, n);
+        next = side === 'start' ? { ...c, s: Math.max(0, to) } : { ...c, e: Math.min(limit(c, media.dur), to) };
+      }
+      if (len(next) < MIN_PART) return engine.seek(engine.t);
+      history.mark();
+      const at = startOf(cs, i);
+      // En el final se ve el último fotograma que queda, no el primero que se quita.
+      apply({ clips: cs.map((x) => (x.id === id ? next : x)) }, side === 'start' ? at : at + len(next) - FRAME);
+    });
+
+  const setItem = (s: NonNullable<Sel>, at: number, length: number, skip: number) => {
+    const { audios, layers } = live.current;
+    if (s.type === 'audio') {
+      apply({
+        audios: audios.map((a) => {
+          if (a.id !== s.id) return a;
+          const rate = a.own ? 1 : 1 / speed;
+          const s0 = Math.max(0, a.s + skip * rate);
+          return { ...a, at: Math.max(0, at), s: a.loop ? a.s : s0, e: a.loop ? a.e : Math.min(a.dur, s0 + length * rate) };
+        }),
+      });
+    } else apply({ layers: layers.map((l) => (l.id === s.id ? { ...l, at: Math.max(0, at), len: length } : l)) });
+  };
+
+  const nudge = (what: Target, n: number): Promise<unknown> => {
+    engine.pause();
+    const { sel, clips: cs, audios, layers } = live.current;
+    if (what === 'line' || !sel) {
+      return enqueue(async () => {
+        const cs = live.current.clips;
+        const { i, off } = clipAt(cs, engine.t);
+        const to = await cutFrom(cs[i], cs[i].s + off, n);
+        engine.seek(Math.min(startOf(cs, i) + to - cs[i].s, total(cs) - 1));
+      });
+    }
+    if (sel.type === 'clip') {
+      const c = cs.find((x) => x.id === sel.id);
+      return c ? trimClip(c.id, what, what === 'start' ? c.s : c.e, n) : Promise.resolve();
+    }
+    history.mark();
+    const a = audios.find((x) => x.id === sel.id);
+    const l = layers.find((x) => x.id === sel.id);
+    const at = a?.at ?? l?.at ?? 0;
+    const length = a ? audioLen(a, speed, all) : l?.len ?? all;
+    if (what === 'start') setItem(sel, at + n * FRAME, length, 0);
+    else setItem(sel, at, Math.max(MIN_PART, length + n * FRAME), 0);
+    return Promise.resolve();
+  };
+
+  const divide = () =>
+    enqueue(async () => {
+      const { clips: cs, audios, sel } = live.current;
+      if (sel?.type === 'audio') {
+        const r = splitAudio(audios, sel.id, engine.t, speed, total(cs));
+        if (r) { history.mark(); apply({ audios: r.audios, sel: { type: 'audio', id: r.id } }); }
+        return;
+      }
+      const { i, off } = clipAt(cs, engine.t);
+      const t = startOf(cs, i) + (await cutFrom(cs[i], cs[i].s + off, 0)) - cs[i].s;
+      const r = splitClips(cs, t);
+      if (!r) return;
+      history.mark();
+      apply({ clips: r.clips, sel: { type: 'clip', id: r.id } }, t);
+    });
+
+  const remove = () => {
+    if (!sel) return;
+    if (sel.type === 'audio') return apply({ audios: audios.filter((a) => a.id !== sel.id), sel: null });
+    if (sel.type === 'layer') return apply({ layers: layers.filter((l) => l.id !== sel.id), sel: null });
+    const i = clips.findIndex((x) => x.id === sel.id);
+    const next = removeClip(clips, sel.id);
+    // Queda elegido el espacio, para poder cerrarlo o llenarlo enseguida.
+    const { i: k } = clipAt(next, startOf(clips, i) + 1);
+    apply({ clips: next, sel: next[k].kind === 'gap' ? { type: 'clip', id: next[k].id } : null }, startOf(next, k));
+  };
+
+  /** El sonido de la pieza pasa a ser un audio aparte, que se puede mover. */
+  const detach = () => {
+    const i = clips.findIndex((x) => x.id === sel?.id);
+    const x = clips[i];
+    if (!x) return;
+    const id = newId();
+    apply({
+      clips: clips.map((y) => (y === x ? { ...x, muted: true } : y)),
+      audios: [...audios, { id, uri: x.uri ?? '', name: 'Sonido del video', at: startOf(clips, i), s: x.s, e: x.e, dur: limit(x, media.dur), vol: volume || 1, own: true }],
+      sel: { type: 'audio', id },
+    });
+  };
+
+  const patchAudio = (id: string, v: Partial<AudioClip>) => apply({ audios: audios.map((a) => (a.id === id ? { ...a, ...v } : a)) });
+  const nextVolume = (v: number) => VOLUMES[(VOLUMES.findIndex((x) => x >= v - 0.01) + 1) % VOLUMES.length];
+
+  // --- Añadir archivos ---
+  const importing_ = async (job: () => Promise<void>) => {
+    setAdding(false);
+    engine.pause();
+    try {
+      await job();
+    } catch (err: any) {
+      Alert.alert('No se pudo añadir', String(err?.message ?? err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const addMedia = () =>
+    importing_(async () => {
+      const f = await pickMedia();
+      if (!f) return;
+      setImporting(true);
+      let clip: Clip;
+      if (f.video) {
+        const uri = await addAsset(project.id, f.uri);
+        const info = await Ghost!.getInfo(uri);
+        if (!info.hasVideo || !info.durationMs) throw new Error('Ese video no se puede leer');
+        clip = { id: newId(), kind: 'video', uri, s: 0, e: info.durationMs, dur: info.durationMs, hasAudio: info.hasAudio };
+      } else {
+        const im = await normalizeImage(f.uri);
+        clip = { id: newId(), kind: 'image', uri: await addAsset(project.id, im.uri), s: 0, e: IMAGE_MS };
+      }
+      const { clips: cs, sel } = live.current;
+      // En el espacio elegido (o el que está bajo la línea) entra justo; si no, va al corte más cercano.
+      const here = cs[clipAt(cs, engine.t).i];
+      const gap = cs.find((x) => x.id === sel?.id && x.kind === 'gap') ?? (here.kind === 'gap' ? here : undefined);
+      if (gap) clip.e = clip.kind === 'image' ? len(gap) : Math.min(clip.e, len(gap));
+      const next = insertClip(cs, clip, gap ? { gap: gap.id } : dropAt(cs, engine.t));
+      history.mark();
+      apply({ clips: next, sel: { type: 'clip', id: clip.id } }, startOf(next, next.findIndex((x) => x.id === clip.id)));
+    });
+
+  const addOverlay = (whole: boolean) =>
+    importing_(async () => {
+      const f = await pickImage();
+      if (!f) return;
+      setImporting(true);
+      const im = await normalizeImage(f.uri);
+      const l = imageLayer(await addAsset(project.id, im.uri), im.w, im.h, (1000 * fh) / fw);
+      // Desde la línea de tiempo entra donde está la línea; desde Añadir, en todo el video.
+      const at = Math.min(engine.t, Math.max(0, total(live.current.clips) - 1000));
+      if (!whole) Object.assign(l, { at, len: Math.min(IMAGE_MS, total(live.current.clips) - at) });
+      history.mark();
+      apply({ layers: [...live.current.layers, l], sel: { type: 'layer', id: l.id } });
+    });
+
+  const addAudio = () =>
+    importing_(async () => {
+      const f = await pickAudio();
+      if (!f) return;
+      setImporting(true);
+      const uri = await addAsset(project.id, f.uri);
+      const info = await Ghost!.getInfo(uri);
+      if (!info.hasAudio || !info.durationMs) throw new Error('Ese audio no se puede leer');
+      const id = newId();
+      const at = engine.t >= total(live.current.clips) - MIN_PART ? 0 : engine.t;
+      history.mark();
+      apply({ audios: [...live.current.audios, { id, uri, name: f.name, at, s: 0, e: info.durationMs, dur: info.durationMs, vol: 1 }], sel: { type: 'audio', id } });
+    });
 
   const doExport = (audioOnly: boolean, separate = false) => {
     setSheet(false);
-    player.pause();
-    const segments = parts.map((p) => ({ startMs: p.s, endMs: p.e >= media.dur - 1 ? -1 : p.e }));
+    engine.pause();
     const base = {
       uri: file.uri,
       crop: borders ? null : crop,
@@ -466,15 +616,23 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
       mute: volume === 0,
       audioOnly,
       maxShortSide: quality,
-      musicUri: audioOnly ? null : music?.uri ?? null,
-      musicVolume: musicVol,
       place: borders ? g.eff : null,
       bg: borders ? bg : '',
-      layers: layersForExport(layers),
     };
-    if (separate) exporter.runMany(segments.map((x, i) => ({ ...base, segments: [x], output: outPath('mp4').replace(/\.mp4$/, `-${i + 1}.mp4`) })));
-    else exporter.run({ ...base, segments, output: outPath(audioOnly ? 'm4a' : 'mp4') });
+    const range = (cs: Clip[], from: number, to: number) => ({
+      ...base,
+      clips: clipsForExport(cs, media.dur),
+      audios: audiosForExport(audios, file.uri, speed, all, from, to),
+      layers: layersForExport(layersBetween(layers, from, to), speed),
+    });
+    if (separate) {
+      exporter.runMany(
+        clips.flatMap((x, i) => (x.kind === 'gap' ? [] : [{ ...range([x], startOf(clips, i), startOf(clips, i) + len(x)), output: outPath('mp4').replace(/\.mp4$/, `-${i + 1}.mp4`) }]))
+      );
+    } else exporter.run({ ...range(clips, 0, all), output: outPath(audioOnly ? 'm4a' : 'mp4') });
   };
+  const pieces = clips.filter((x) => x.kind !== 'gap').length;
+  const selAudio = audios.find((a) => a.id === sel?.id);
 
   const editingCrop = tab === 'crop' && !borders && cropEditing;
   const canvasEditing = tab === 'crop' && borders && cropEditing;
@@ -500,11 +658,10 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const g: Geom = { c, cw, ch, rot, fwd: fw * k, fhd: fh * k, k2: (eff.w * fw * k) / ow, eff, editingCrop };
 
   return (
-    <View style={{ flex: 1 }}>
-      <LoopGuard player={player} parts={parts} dur={media.dur} />
+    <View style={{ flex: 1 }} {...history.touch}>
       <Header title="Video" onBack={onBack} right={<Btn primary label="Exportar" onPress={() => setSheet(true)} />} />
 
-      <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
+      <Pressable style={st.stage} onPress={deselect} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width - 24, h: e.nativeEvent.layout.height - 24 })}>
         {k > 0 && (
           <Preview
             player={player}
@@ -519,18 +676,21 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
             canvasEditing={canvasEditing}
             onPlace={setPlace}
             onCrop={setCrop}
-            onTap={togglePlay}
+            engine={engine}
+            clips={clips}
+            onTap={() => { if (!deselect()) togglePlay(); }}
           >
             <LayerCanvas
               layers={layers}
               width={g.fwd}
               height={g.fhd}
-              interactive={tab === 'add'}
+              interactive={tab === 'add' || (tab === 'trim' && !!selected)}
               selected={selected}
               onSelect={setSelected}
               onChange={(l) => setLayers((ls) => ls.map((x) => (x.id === l.id ? l : x)))}
               onDelete={(id) => { setLayers((ls) => ls.filter((x) => x.id !== id)); setSelected(null); }}
               clock={animClock}
+              time={engine.getT}
             />
           </Preview>
         )}
@@ -540,24 +700,46 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
             <Text style={st.appliedText}>Recorte aplicado</Text>
           </View>
         )}
-      </View>
+      </Pressable>
 
-      <PlayBar player={player} playing={isPlaying} parts={parts} />
+      <PlayBar engine={engine} clips={clips} history={history} onOutside={deselect} />
 
       <View style={st.panel}>
         {tab === 'trim' && (
-          <TrimPanel
-            uri={file.uri}
-            playing={isPlaying}
-            player={player}
-            dur={media.dur}
-            parts={parts}
-            sel={sel}
-            onParts={(ps, i) => {
-              setParts(ps);
-              setSel(i);
-            }}
-          />
+          <View style={{ gap: 10 }}>
+            <Timeline
+              engine={engine}
+              clips={clips}
+              audios={audios}
+              layers={layers}
+              speed={speed}
+              mainUri={file.uri}
+              mainDur={media.dur}
+              sel={sel}
+              onSel={setSel}
+              onMoveClip={(id, d) => {
+                const next = moveClip(clips, id, d);
+                history.mark();
+                apply({ clips: next, sel: { type: 'clip', id } }, startOf(next, next.findIndex((x) => x.id === id)));
+              }}
+              onTrimClip={(id, side, src) => void trimClip(id, side, src, 0)}
+              onItem={(s, at, length, skip) => { history.mark(); setItem(s, at, length, skip); }}
+            />
+            <TrimTools
+              engine={engine}
+              clips={clips.map((x) => (x.kind === 'main' && !media.hasAudio ? { ...x, hasAudio: false } : x))}
+              audios={audios}
+              sel={sel}
+              speed={speed}
+              nudge={nudge}
+              onDivide={divide}
+              onRemove={remove}
+              onAdd={() => setAdding(true)}
+              onDetach={detach}
+              onUnmute={() => apply({ clips: clips.map((x) => (x.id === sel?.id ? { ...x, muted: false } : x)) })}
+              onVolume={() => selAudio && patchAudio(selAudio.id, { vol: nextVolume(selAudio.vol) })}
+            />
+          </View>
         )}
 
         {tab === 'crop' &&
@@ -603,7 +785,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
             </View>
           ))}
 
-        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations />}
+        {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} onImage={() => addOverlay(true)} animations />}
 
         {tab === 'rotate' && (
           <View style={st.row}>
@@ -629,19 +811,22 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
                 <Chip key={v} label={v === 0 ? 'Silencio' : `${v * 100}%`} active={v === volume} onPress={() => setVolume(v)} />
               ))}
             </Chips>
-            <Text style={ui.panelLabel}>Música</Text>
+            <Text style={ui.panelLabel}>Audios</Text>
             <Chips>
-              {music ? (
-                <>
-                  <Chip label={`✕ ${music.name.slice(0, 18)}`} onPress={() => { musicPlayer.pause(); setMusic(null); }} />
-                  {[0.3, 0.6, 1].map((v) => (
-                    <Chip key={v} label={`${v * 100}%`} active={v === musicVol} onPress={() => setMusicVol(v)} />
-                  ))}
-                </>
-              ) : (
-                <Chip label="+ Añadir música" onPress={async () => { const a = await pickAudio(); if (a) setMusic(a); }} />
-              )}
+              <Chip label="+ Añadir audio" onPress={addAudio} />
+              {audios.map((a) => (
+                <Chip key={a.id} label={a.name.slice(0, 18)} active={a.id === sel?.id} onPress={() => setSel(a.id === sel?.id ? null : { type: 'audio', id: a.id })} />
+              ))}
             </Chips>
+            {selAudio && (
+              <Chips>
+                {!selAudio.own && <Chip label="Repetir" active={!!selAudio.loop} onPress={() => patchAudio(selAudio.id, { loop: !selAudio.loop })} />}
+                {VOLUMES.map((v) => (
+                  <Chip key={v} label={v === 0 ? 'Silencio' : `${v * 100}%`} active={v === selAudio.vol} onPress={() => patchAudio(selAudio.id, { vol: v })} />
+                ))}
+                <Chip label="Quitar" onPress={remove} />
+              </Chips>
+            )}
           </View>
         )}
       </View>
@@ -659,13 +844,31 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
               ))}
             </Chips>
             <View style={{ gap: 10, paddingHorizontal: 16, marginTop: 8 }}>
-              <Btn primary label={parts.length > 1 ? 'Guardar unido en un video' : 'Guardar video'} icon="save" onPress={() => doExport(false)} />
-              {parts.length > 1 && <Btn label={`Guardar las ${parts.length} partes por separado`} icon="cut" onPress={() => doExport(false, true)} />}
-              {media.hasAudio && <Btn label="Solo el audio (.m4a)" icon="audio" onPress={() => doExport(true)} />}
+              <Btn primary label={clips.length > 1 ? 'Guardar unido en un video' : 'Guardar video'} icon="save" onPress={() => doExport(false)} />
+              {pieces > 1 && <Btn label={`Guardar las ${pieces} partes por separado`} icon="cut" onPress={() => doExport(false, true)} />}
+              {(media.hasAudio || audios.length > 0) && <Btn label="Solo el audio (.m4a)" icon="audio" onPress={() => doExport(true)} />}
             </View>
           </Pressable>
         </Pressable>
       </Modal>
+
+      <Modal visible={adding} transparent animationType="slide" onRequestClose={() => setAdding(false)} statusBarTranslucent>
+        <Pressable style={st.sheetBg} onPress={() => setAdding(false)}>
+          <Pressable style={st.sheet} onPress={() => {}}>
+            <Text style={st.sheetTitle}>Añadir</Text>
+            <View style={{ gap: 10, paddingHorizontal: 16 }}>
+              <Btn label="Imagen o video en la pista" icon="video" onPress={addMedia} />
+              <Btn label="Imagen por encima" icon="layers" onPress={() => addOverlay(false)} />
+              <Btn label="Audio o música" icon="music" onPress={addAudio} />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+      {importing && (
+        <View style={st.importing}>
+          <ActivityIndicator color={C.accent} size="large" />
+        </View>
+      )}
 
       {exporter.ui}
     </View>
@@ -673,9 +876,12 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
 }
 
 const st = StyleSheet.create({
+  undo: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 4 },
   tools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
   side: { width: 88, flexDirection: 'row', gap: 4 },
   tool: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
+  vol: { color: C.dim, fontSize: 10, fontVariant: ['tabular-nums'] },
+  importing: { ...StyleSheet.absoluteFill, backgroundColor: '#000a', alignItems: 'center', justifyContent: 'center' },
   fineAt: { width: 76, alignItems: 'center' },
   fineText: { color: C.text, fontWeight: '700', fontVariant: ['tabular-nums'] },
   fineHint: { color: C.dim, fontSize: 11 },

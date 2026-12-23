@@ -2,15 +2,21 @@ import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 export type CropRect = { x: number; y: number; w: number; h: number };
 
-export type NativeLayer = { kind: string; cx: number; cy: number; rot: number; path: string; fill: boolean; color: string; sw: number; text: string; size: number; bg: string; w: number; anim: string };
+export type NativeLayer = { kind: string; cx: number; cy: number; rot: number; path: string; fill: boolean; color: string; sw: number; text: string; size: number; bg: string; w: number; anim: string; uri?: string; h?: number; fromMs?: number; toMs?: number };
+
+/** Pieza de la línea de tiempo. uri vacío = el video del proyecto; endMs -1 = hasta el final del archivo. */
+export type NativeClip = { kind: 'main' | 'video' | 'image' | 'gap'; uri: string; startMs: number; endMs: number; durationMs: number; muted: boolean };
+/** Audio añadido: atMs y lenMs en tiempo del resultado. */
+export type NativeAudio = { uri: string; atMs: number; lenMs: number; startMs: number; endMs: number; speed: number; volume: number; loop: boolean };
 
 export type ExportOptions = {
   uri: string;
   output: string;
   startMs?: number;
   endMs?: number;
-  /** Partes que quedan, en orden: se unen en un solo archivo. Si hay, reemplaza a startMs/endMs. */
-  segments?: { startMs: number; endMs: number }[];
+  /** Línea de tiempo: se une en un solo archivo. Si hay, reemplaza a startMs/endMs. */
+  clips?: NativeClip[];
+  audios?: NativeAudio[];
   crop?: CropRect | null;
   aspect?: number;
   rotation?: number;

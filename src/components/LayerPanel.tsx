@@ -13,6 +13,8 @@ type Props = {
   onSelect: (id: string | null) => void;
   /** Video: figuras con movimiento. */
   animations?: boolean;
+  /** Elegir una imagen para ponerla encima. */
+  onImage: () => void;
 };
 
 /** Panel de la pestaña Añadir: texto, figuras y las opciones de lo seleccionado. */
@@ -47,6 +49,7 @@ export default function LayerPanel(p: Props) {
     <View style={{ gap: 10 }}>
       <Chips>
         <Chip label="+ Texto" onPress={() => add('text')} />
+        <Chip label="+ Imagen" onPress={p.onImage} />
         {groups.map((g, i) => (
           <Chip key={g.label} label={g.label} active={i === group} onPress={() => setGroup(i)} />
         ))}
@@ -67,7 +70,7 @@ export default function LayerPanel(p: Props) {
 
       {sel ? (
         <>
-          <Swatches value={sel.color} onPick={(color) => update({ ...sel, color })} />
+          {sel.kind !== 'image' && <Swatches value={sel.color} onPick={(color) => update({ ...sel, color })} />}
           {sel.kind === 'text' ? (
             <View style={st.row}>
               <Btn label="Editar texto" onPress={() => openText(sel)} />
@@ -76,13 +79,13 @@ export default function LayerPanel(p: Props) {
             </View>
           ) : (
             <Chips>
-              {!STROKE_ONLY.includes(sel.kind) && (
+              {sel.kind !== 'image' && !STROKE_ONLY.includes(sel.kind) && (
                 <>
                   <Chip label="Relleno" active={sel.fill} onPress={() => update({ ...sel, fill: true })} />
                   <Chip label="Contorno" active={!sel.fill} onPress={() => update({ ...sel, fill: false })} />
                 </>
               )}
-              {!isFilled(sel) &&
+              {sel.kind !== 'image' && !isFilled(sel) &&
                 WEIGHTS.map((w) => <Chip key={w.v} label={w.label} active={(sel.sw ?? 12) === w.v} onPress={() => update({ ...sel, sw: w.v })} />)}
               <Chip label="Duplicar" onPress={() => { const c = { ...sel, id: sel.id + 'c' + Date.now().toString(36), cx: sel.cx + 40, cy: sel.cy + 40 }; p.onLayers([...p.layers, c]); p.onSelect(c.id); }} />
               <Chip label="Borrar" onPress={() => { p.onLayers(p.layers.filter((x) => x.id !== sel.id)); p.onSelect(null); }} />
@@ -97,7 +100,7 @@ export default function LayerPanel(p: Props) {
           )}
         </>
       ) : (
-        <Text style={st.hint}>{p.layers.length ? 'Toca algo para editarlo. Esquina: tamaño y giro.' : 'Añade texto o figuras. Sirven también para tapar o rellenar huecos.'}</Text>
+        <Text style={st.hint}>{p.layers.length ? 'Toca algo para editarlo. Esquina: tamaño y giro.' : 'Añade texto, imágenes o figuras. Sirven también para tapar o rellenar huecos.'}</Text>
       )}
 
       <Modal visible={!!editing} transparent animationType="fade" onRequestClose={closeText} statusBarTranslucent>
