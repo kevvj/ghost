@@ -1,12 +1,12 @@
 import type { NativeAudio, NativeClip } from '../modules/ghost-native/src';
 
 // Línea de tiempo del video. Todo en ms y sin contar la velocidad (el resultado dura total / velocidad).
-// La pista principal son piezas pegadas una tras otra; un espacio vacío es una pieza "gap".
+// La pista principal son piezas siempre pegadas una tras otra: al quitar una, las de los lados se unen.
 
 export type Clip = {
   id: string;
-  kind: 'main' | 'video' | 'image' | 'gap';
-  /** Trozo del archivo que se usa. En imágenes y espacios, s = 0. */
+  kind: 'main' | 'video' | 'image';
+  /** Trozo del archivo que se usa. En imágenes, s = 0. */
   s: number;
   e: number;
   /** Vacío en main: es el video del proyecto. */
@@ -40,7 +40,7 @@ export const IMAGE_MS = 3000;
 const MAX_STILL = 600000;
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-export const isStill = (c: Clip) => c.kind === 'image' || c.kind === 'gap';
+export const isStill = (c: Clip) => c.kind === 'image';
 export const len = (c: Clip) => c.e - c.s;
 export const total = (cs: Clip[]) => cs.reduce((n, c) => n + len(c), 0);
 export const startOf = (cs: Clip[], i: number) => total(cs.slice(0, i));
@@ -58,15 +58,6 @@ export function clipAt(cs: Clip[], t: number): { i: number; off: number } {
   return { i: 0, off: 0 };
 }
 
-/** Junta espacios vacíos seguidos. */
-const tidy = (cs: Clip[]) =>
-  cs.reduce<Clip[]>((out, c) => {
-    const last = out[out.length - 1];
-    if (c.kind === 'gap' && last?.kind === 'gap') out[out.length - 1] = { ...last, e: last.e + c.e };
-    else out.push(c);
-    return out;
-  }, []);
-
 /** Divide en t. Null si ahí no se puede (muy cerca de un borde). */
 export function splitClips(cs: Clip[], t: number): { clips: Clip[]; id: string } | null {
   const { i, off } = clipAt(cs, t);
@@ -78,46 +69,28 @@ export function splitClips(cs: Clip[], t: number): { clips: Clip[]; id: string }
   return { clips: [...cs.slice(0, i), { ...c, e: c.s + off }, b, ...cs.slice(i + 1)], id };
 }
 
-/** Quita una pieza dejando el espacio; si ya era un espacio, lo cierra. */
-export function removeClip(cs: Clip[], id: string): Clip[] {
-  const c = cs.find((x) => x.id === id);
-  if (!c) return cs;
-  if (c.kind !== 'gap') return tidy(cs.map((x) => (x.id === id ? { id: x.id, kind: 'gap', s: 0, e: len(x) } : x)));
-  return cs.length > 1 ? cs.filter((x) => x.id !== id) : cs;
-}
+/** Quita una pieza y une los extremos. La última que queda no se quita. */
+export const removeClip = (cs: Clip[], id: string): Clip[] => (cs.length > 1 ? cs.filter((x) => x.id !== id) : cs);
 
-export type Drop = { gap: string } | { index: number };
-
-/** Dónde caería una pieza soltada en t: dentro de un espacio vacío o entre dos piezas. */
-export function dropAt(cs: Clip[], t: number, movingId?: string): Drop {
+/** Entre qué piezas caería una soltada en t (índice donde entra). */
+export function dropAt(cs: Clip[], t: number): number {
   let at = 0;
   for (let i = 0; i < cs.length; i++) {
     const n = len(cs[i]);
-    if (t < at + n) {
-      if (cs[i].kind === 'gap' && cs[i].id !== movingId) return { gap: cs[i].id };
-      return { index: t < at + n / 2 ? i : i + 1 };
-    }
+    if (t < at + n) return t < at + n / 2 ? i : i + 1;
     at += n;
   }
-  return { index: cs.length };
+  return cs.length;
 }
 
-/** Pone una pieza. En un espacio ocupa lo que mide, y lo que sobre sigue vacío. */
-export function insertClip(cs: Clip[], c: Clip, d: Drop): Clip[] {
-  if ('index' in d) return tidy([...cs.slice(0, d.index), c, ...cs.slice(d.index)]);
-  return cs.flatMap((x) => {
-    if (x.id !== d.gap) return [x];
-    const rest = len(x) - len(c);
-    return rest >= MIN_PART ? [c, { ...x, e: rest }] : [c];
-  });
-}
+export const insertClip = (cs: Clip[], c: Clip, index: number): Clip[] => [...cs.slice(0, index), c, ...cs.slice(index)];
 
 /** Mueve una pieza a otro lugar. */
-export function moveClip(cs: Clip[], id: string, d: Drop): Clip[] {
+export function moveClip(cs: Clip[], id: string, index: number): Clip[] {
   const from = cs.findIndex((x) => x.id === id);
   if (from < 0) return cs;
   const rest = cs.filter((x) => x.id !== id);
-  return insertClip(rest, cs[from], 'index' in d ? { index: d.index > from ? d.index - 1 : d.index } : d);
+  return insertClip(rest, cs[from], index > from ? index - 1 : index);
 }
 
 /** Dónde queda un momento cuando cambian las piezas: sigue a la pieza en la que estaba. */
@@ -129,10 +102,26 @@ export function carry(before: Clip[], after: Clip[], t: number): number {
   const k = after.findIndex((x) => (isStill(c) ? x.id === c.id : x.kind === c.kind && x.uri === c.uri && c.s + off >= x.s - 1 && c.s + off < x.e && (x.id === c.id || !before.some((y) => y.id === x.id))));
   if (k >= 0) return startOf(after, k) + (isStill(c) ? Math.min(off, len(after[k])) : c.s + off - after[k].s);
   const same = after.findIndex((x) => x.id === c.id);
-  if (same >= 0) return startOf(after, same) + (after[same].kind === 'gap' ? off : 0);
+  if (same >= 0) return startOf(after, same);
   // La pieza ya no está: queda donde empieza la que la seguía.
   const next = before.slice(i + 1).find((x) => after.some((y) => y.id === x.id));
   return next ? startOf(after, after.findIndex((y) => y.id === next.id)) : Math.min(t, total(after));
+}
+
+/** Proyectos guardados cuando existían los espacios vacíos: se cierran al abrir. */
+export function closeGaps(e: Record<string, any>): Record<string, any> {
+  const before: Clip[] = e.clips ?? [];
+  const clips = before.filter((c) => (c.kind as string) !== 'gap');
+  if (clips.length === before.length) return e;
+  // Solo quedaban espacios: vuelve el video entero.
+  if (!clips.length) return { ...e, clips: undefined, parts: undefined, start: 0, end: 0 };
+  const to = (t: number) => carry(before, clips, t);
+  return {
+    ...e,
+    clips,
+    audios: e.audios?.map((a: AudioClip) => (a.own ? { ...a, at: to(a.at) } : a)),
+    layers: e.layers?.map((l: { at?: number }) => (l.at === undefined ? l : { ...l, at: to(l.at) })),
+  };
 }
 
 // --- Audios ---

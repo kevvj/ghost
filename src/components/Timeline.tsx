@@ -4,7 +4,7 @@ import { Paths } from 'expo-file-system';
 import { Ghost } from '../../modules/ghost-native/src';
 import type { Layer } from '../layers';
 import type { Playback } from '../playback';
-import { AudioClip, audioLen, audioRate, Clip, Drop, dropAt, isStill, len, limit, MIN_PART, startOf, total } from '../timeline';
+import { AudioClip, audioLen, audioRate, Clip, dropAt, isStill, len, limit, MIN_PART, startOf, total } from '../timeline';
 import { C, fmtTime } from '../theme';
 import { Icon } from './Icon';
 
@@ -20,9 +20,7 @@ type Props = {
   mainDur: number;
   sel: Sel;
   onSel: (s: Sel) => void;
-  onMoveClip: (id: string, d: Drop) => void;
-  /** Canastita de un espacio vacío. */
-  onCloseGap: (id: string) => void;
+  onMoveClip: (id: string, index: number) => void;
   /** Al soltar un borde de una pieza. */
   onTrimClip: (id: string, side: 'start' | 'end', src: number) => void;
   /** Mover o acortar un audio o una capa: inicio y largo nuevos (y cuánto se le quitó por delante). */
@@ -35,7 +33,7 @@ const HANDLE = 22;
 const HOLD_MS = 260;
 
 type Item = { type: 'audio' | 'layer'; id: string; at: number; len: number; label: string; icon: string; min: number; max: number; noEnd?: boolean };
-type Lift = { type: 'clip' | 'audio' | 'layer'; id: string; at0: number; scroll0: number; x0: number; x: number; at: number; drop: Drop | null };
+type Lift = { type: 'clip' | 'audio' | 'layer'; id: string; at0: number; scroll0: number; x0: number; x: number; at: number; drop: number | null };
 type Trim = { id: string; side: 'start' | 'end'; d: number };
 
 const LAYER_NAMES: Record<string, string> = { image: 'Imagen', text: 'Texto' };
@@ -112,7 +110,7 @@ export default function Timeline(p: Props) {
   };
   const place = (l: Lift, fingerX: number): Lift => {
     const { p, ppm, width, all, items } = live.current;
-    if (l.type === 'clip') return { ...l, x: fingerX, drop: dropAt(p.clips, Math.max(0, (fingerX + x.current - width / 2) / ppm), l.id) };
+    if (l.type === 'clip') return { ...l, x: fingerX, drop: dropAt(p.clips, Math.max(0, (fingerX + x.current - width / 2) / ppm)) };
     let at = l.at0 + (fingerX - l.x0 + x.current - l.scroll0) / ppm;
     // Se pega a los cortes y a la línea.
     const long = items.find((i) => i.id === l.id)?.len ?? 0;
@@ -154,7 +152,7 @@ export default function Timeline(p: Props) {
     if (!l) return;
     if (!ok) return follow();
     if (l.type === 'clip') {
-      if (l.drop) p_().onMoveClip(l.id, l.drop);
+      if (l.drop !== null) p_().onMoveClip(l.id, l.drop);
     } else {
       const it = live.current.items.find((i) => i.id === l.id);
       if (it) p_().onItem({ type: l.type, id: l.id }, l.at, it.len, 0);
@@ -235,20 +233,14 @@ export default function Timeline(p: Props) {
   const laneTop = (row: number) => row * (ROW + 3);
   const lanesH = Math.min(laneTop(3) - 3, Math.max(0, laneTop(laneCount) - 3));
 
-  const mark = (() => {
-    if (!lift?.drop || lift.type !== 'clip') return null;
-    if ('gap' in lift.drop) {
-      const g = lift.drop.gap;
-      const i = clips.findIndex((c) => c.id === g);
-      return <View pointerEvents="none" style={[st.into, { left: width / 2 + startOf(clips, i) * ppm, width: len(clips[i]) * ppm }]} />;
-    }
-    return <View pointerEvents="none" style={[st.between, { left: width / 2 + startOf(clips, lift.drop.index) * ppm - 2 }]} />;
-  })();
+  const mark = lift?.type === 'clip' && lift.drop !== null && (
+    <View pointerEvents="none" style={[st.between, { left: width / 2 + startOf(clips, lift.drop) * ppm - 2 }]} />
+  );
   const lifted = lift?.type === 'clip' ? clips.find((c) => c.id === lift.id) : undefined;
 
   const shown = selClip ? len(selClip) + (trim?.id === selClip.id ? (trim.side === 'start' ? -trim.d : trim.d) : 0) : 0;
   const title = lift?.type === 'clip' ? 'Suéltala donde la quieras'
-    : selClip ? `${selClip.kind === 'gap' ? 'Espacio vacío' : selClip.kind === 'image' ? 'Imagen' : clips.length > 1 ? `Parte ${selIndex + 1} de ${clips.length}` : 'Duración'} · ${fmtTime(shown, 2)}`
+    : selClip ? `${selClip.kind === 'image' ? 'Imagen' : clips.length > 1 ? `Parte ${selIndex + 1} de ${clips.length}` : 'Duración'} · ${fmtTime(shown, 2)}`
     : selItem ? `${selItem.it.label.slice(0, 22)} · desde ${fmtTime(lift?.id === selItem.it.id ? lift.at : selItem.it.at, 2)}`
     : clips.length > 1 ? 'Mantén presionada una parte para moverla' : 'Toca el video para acortarlo';
 
@@ -283,23 +275,12 @@ export default function Timeline(p: Props) {
             <View style={{ height: H }}>
               {clips.map((c, i) => (
                 <Grab key={c.id} onTap={() => p.onSel({ type: 'clip', id: c.id })} onLift={(fx) => startLift('clip', c.id, fx)} onDrag={(fx) => liftRef.current && setL(place(liftRef.current, fx))} onEnd={endLift}
-                  style={[st.clip, box(c.id, startOf(clips, i), len(c)), c.kind === 'gap' && st.gap, selClip && trim && c.id !== selClip.id && { opacity: 0.5 }, lift?.id === c.id && { opacity: 0.3 }]}>
-                  {c.kind !== 'gap' && <Thumb c={c} mainUri={p.mainUri} />}
+                  style={[st.clip, box(c.id, startOf(clips, i), len(c)), selClip && trim && c.id !== selClip.id && { opacity: 0.5 }, lift?.id === c.id && { opacity: 0.3 }]}>
+                  <Thumb c={c} mainUri={p.mainUri} />
                   {c.muted && !isStill(c) && <View style={st.muted}><Icon name="mute" size={12} /></View>}
                 </Grab>
               ))}
               {selClip && !lift && <Frame box={box(selClip.id, startOf(clips, selIndex), len(selClip))} height={H} handles={handles} />}
-              {/* Quitar el espacio. Va aparte para que quepa aunque el espacio sea muy corto. */}
-              {!lift && !trim && clips.length > 1 && clips.map((c, i) => {
-                if (c.kind !== 'gap') return null;
-                const b = box(c.id, startOf(clips, i), len(c));
-                const w = Math.max(30, Math.min(48, b.width));
-                return (
-                  <Pressable key={`x${c.id}`} accessibilityLabel="Quitar espacio" onPress={() => p.onCloseGap(c.id)} style={[st.bin, { width: w, left: b.left + (b.width - w) / 2 }]}>
-                    <Icon name="trash" size={20} />
-                  </Pressable>
-                );
-              })}
               {mark}
             </View>
             {laneCount > 0 && (
@@ -321,7 +302,7 @@ export default function Timeline(p: Props) {
         <View pointerEvents="none" style={[st.line, { left: width / 2 - 1 }]} />
         {lifted && lift && (
           <View pointerEvents="none" style={[st.clip, st.float, { left: lift.x - 40 }]}>
-            {lifted.kind === 'gap' ? <Text style={st.gapText}>Vacío</Text> : <Thumb c={lifted} mainUri={p.mainUri} />}
+            <Thumb c={lifted} mainUri={p.mainUri} />
           </View>
         )}
       </View>
@@ -401,9 +382,6 @@ const st = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, marginBottom: 8 },
   title: { flex: 1, color: C.dim, fontSize: 12, fontVariant: ['tabular-nums'] },
   clip: { position: 'absolute', top: 0, height: H, borderRadius: 7, backgroundColor: '#2E2E2E', overflow: 'hidden', borderRightWidth: 2, borderColor: C.bg },
-  gap: { backgroundColor: '#0A0A0A', borderWidth: 1, borderRightWidth: 1, borderColor: '#4A4A4A', borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
-  gapText: { color: C.dim, fontSize: 11 },
-  bin: { position: 'absolute', top: 0, height: H, alignItems: 'center', justifyContent: 'center', zIndex: 3 },
   muted: { position: 'absolute', right: 4, bottom: 4 },
   item: { position: 'absolute', height: ROW, borderRadius: 6, backgroundColor: '#3A3A3A', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, overflow: 'hidden' },
   layer: { backgroundColor: '#242424', borderWidth: 1, borderColor: '#4A4A4A' },
@@ -413,6 +391,5 @@ const st = StyleSheet.create({
   grip: { width: 3, borderRadius: 2, backgroundColor: C.onAccent },
   line: { position: 'absolute', top: -4, bottom: -4, width: 2, borderRadius: 1, backgroundColor: '#fff', shadowColor: '#000', elevation: 2 },
   between: { position: 'absolute', top: -2, bottom: -2, width: 4, borderRadius: 2, backgroundColor: '#fff' },
-  into: { position: 'absolute', top: 0, bottom: 0, borderRadius: 7, borderWidth: 2, borderColor: '#fff', backgroundColor: '#ffffff30' },
   float: { width: 80, top: -10, borderWidth: 2, borderRightWidth: 2, borderColor: '#fff', elevation: 6, zIndex: 9, alignItems: 'center', justifyContent: 'center' },
 });

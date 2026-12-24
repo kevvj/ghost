@@ -9,8 +9,8 @@ type State = { clips: Clip[]; audios: AudioClip[]; speed: number; volume: number
 const TAIL = 40;
 
 /**
- * Reproduce la línea de tiempo: salta entre las piezas del video, otros videos, imágenes y espacios vacíos,
- * y mantiene los audios en su momento. El tiempo lo marca el video que suena; en imágenes y espacios, el reloj.
+ * Reproduce la línea de tiempo: salta entre las piezas del video, otros videos e imágenes,
+ * y mantiene los audios en su momento. El tiempo lo marca el video que suena; en imágenes, el reloj.
  */
 export class Playback {
   t = 0;

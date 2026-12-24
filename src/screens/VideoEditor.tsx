@@ -17,7 +17,7 @@ import { addAsset, Project, refreshThumb, saveEdits } from '../projects';
 import { ASPECTS, C, fmtTime } from '../theme';
 import { useHistorial } from '../historial';
 import {
-  AudioClip, audioLen, audiosForExport, carry, Clip, clipAt, clipsForExport, cutNear, cutsOf, dropAt, IMAGE_MS, insertClip, isStill, len, limit,
+  AudioClip, audioLen, audiosForExport, carry, Clip, clipAt, clipsForExport, closeGaps, cutNear, cutsOf, dropAt, IMAGE_MS, insertClip, isStill, len, limit,
   MIN_PART, moveClip, newId, removeClip, splitAudio, splitClips, startOf, total,
 } from '../timeline';
 import { useExporter } from '../useExporter';
@@ -144,8 +144,7 @@ function TrimTools(p: ToolsProps) {
   return (
     <View style={st.tools}>
       <View style={st.side}>
-        {/* La canastita de los espacios va dentro del espacio. */}
-        {sel && clip?.kind !== 'gap' && (!clip || clips.length > 1) && <Tool icon="trash" label="Borrar" onPress={p.onRemove} />}
+        {sel && (!clip || clips.length > 1) && <Tool icon="trash" label="Borrar" onPress={p.onRemove} />}
         {audio && (
           <Pressable accessibilityLabel="Volumen" onPress={p.onVolume} style={st.tool}>
             <Icon name={audio.vol ? 'volume' : 'mute'} size={18} />
@@ -251,7 +250,7 @@ function Preview(p: PreviewProps) {
             {g.editingCrop && <CropBox width={p.media.w * g.k2} height={p.media.h * g.k2} rect={p.crop} aspect={p.cropAspect} onChange={p.onCrop} />}
           </View>
         </Placer>
-        {/* Otro video, una imagen o un espacio vacío: tapan todo el lienzo. Los videos siempre están montados
+        {/* Otro video o una imagen: tapan todo el lienzo. Los videos siempre están montados
             (si no, arrancan antes de tener dónde pintarse y se ven negros). */}
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: !g.editingCrop && shown && shown.kind !== 'main' ? 1 : 0 }]}>
           {shown?.kind === 'image' && <Image source={{ uri: shown.uri }} style={{ width: g.fwd, height: g.fhd }} resizeMode="contain" fadeDuration={0} />}
@@ -275,7 +274,7 @@ function Preview(p: PreviewProps) {
 export default function VideoEditor({ project, onBack }: { project: Project; onBack: () => void }) {
   // La copia propia del archivo llega un poco después: aquí se sigue con el que se abrió.
   const [file] = useState(project.file);
-  const e = project.edits;
+  const [e] = useState(() => closeGaps(project.edits));
   const player = useVideoPlayer(file.uri);
   const [engine] = useState(() => new Playback());
   if (!engine.ready) engine.setMain(player);
@@ -559,15 +558,10 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
     if (!sel) return;
     if (sel.type === 'audio') return apply({ audios: audios.filter((a) => a.id !== sel.id), sel: null });
     if (sel.type === 'layer') return apply({ layers: layers.filter((l) => l.id !== sel.id), sel: null });
-    removePiece(sel.id);
-  };
-
-  const removePiece = (id: string) => {
-    const i = clips.findIndex((x) => x.id === id);
-    const next = removeClip(clips, id);
-    // Queda elegido el espacio, para poder cerrarlo o llenarlo enseguida.
-    const { i: k } = clipAt(next, startOf(clips, i) + 1);
-    apply({ clips: next, sel: next[k].kind === 'gap' ? { type: 'clip', id: next[k].id } : null }, startOf(next, k));
+    const i = clips.findIndex((x) => x.id === sel.id);
+    const next = removeClip(clips, sel.id);
+    // La línea queda en la unión (si era la última parte, en el final de lo que queda).
+    apply({ clips: next, sel: null }, Math.min(startOf(next, i), total(next) - FRAME));
   };
 
   /** El sonido de la pieza pasa a ser un audio aparte, que se puede mover. */
@@ -613,12 +607,9 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
         const im = await normalizeImage(f.uri);
         clip = { id: newId(), kind: 'image', uri: await addAsset(project.id, im.uri), s: 0, e: IMAGE_MS };
       }
-      const { clips: cs, sel } = live.current;
-      // En el espacio elegido (o el que está bajo la línea) entra justo; si no, va al corte más cercano.
-      const here = cs[clipAt(cs, engine.t).i];
-      const gap = cs.find((x) => x.id === sel?.id && x.kind === 'gap') ?? (here.kind === 'gap' ? here : undefined);
-      if (gap) clip.e = clip.kind === 'image' ? len(gap) : Math.min(clip.e, len(gap));
-      const next = insertClip(cs, clip, gap ? { gap: gap.id } : dropAt(cs, engine.t));
+      const { clips: cs } = live.current;
+      // Entra en el corte más cercano a la línea.
+      const next = insertClip(cs, clip, dropAt(cs, engine.t));
       history.mark();
       apply({ clips: next, sel: { type: 'clip', id: clip.id } }, startOf(next, next.findIndex((x) => x.id === clip.id)));
     });
@@ -764,7 +755,6 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
                 history.mark();
                 apply({ clips: next, sel: { type: 'clip', id } }, startOf(next, next.findIndex((x) => x.id === id)));
               }}
-              onCloseGap={removePiece}
               onTrimClip={(id, side, src) => void trimClip(id, side, src, 0)}
               onItem={(s, at, length, skip) => { history.mark(); setItem(s, at, length, skip); }}
             />
