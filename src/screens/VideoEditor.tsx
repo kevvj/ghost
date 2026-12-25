@@ -52,7 +52,7 @@ const useTime = (engine: Playback) => useSyncExternalStore(engine.subscribe, eng
 
 type Undo = { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
 
-function PlayBar({ engine, clips, history, onOutside }: { engine: Playback; clips: Clip[]; history: Undo; onOutside: () => void }) {
+function PlayBar({ engine, clips, speed, history, onOutside }: { engine: Playback; clips: Clip[]; speed: number; history: Undo; onOutside: () => void }) {
   const pos = useTime(engine);
   const playing = useSyncExternalStore(engine.subscribe, engine.getPlaying);
   const toggle = () => (playing ? engine.pause() : engine.play());
@@ -63,6 +63,8 @@ function PlayBar({ engine, clips, history, onOutside }: { engine: Playback; clip
       </Pressable>
       <Text style={st.clock}>
         {fmtTime(pos)} / {fmtTime(total(clips))}
+        {/* La línea va sin velocidad: aquí se ve cuánto dura ya acelerado (o más lento). */}
+        {speed !== 1 && <Text style={{ color: C.text }}> → {fmtTime(total(clips) / speed)}</Text>}
       </Text>
       <View style={st.undo}>
         <Tool icon="undo" label="Deshacer" onPress={history.undo} disabled={!history.canUndo} />
@@ -735,7 +737,7 @@ export default function VideoEditor({ project, onBack, onOpenResult }: { project
         )}
       </Pressable>
 
-      <PlayBar engine={engine} clips={clips} history={history} onOutside={deselect} />
+      <PlayBar engine={engine} clips={clips} speed={speed} history={history} onOutside={deselect} />
 
       <View style={st.panel}>
         {tab === 'trim' && (
