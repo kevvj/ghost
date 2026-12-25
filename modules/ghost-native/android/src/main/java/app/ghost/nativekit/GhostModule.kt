@@ -19,6 +19,7 @@ import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -301,6 +302,33 @@ class GhostModule : Module() {
     return seq.build()
   }
 
+  /** Fotogramas por segundo de un video (0 si no se sabe). */
+  private fun frameRate(uri: String): Double {
+    val x = android.media.MediaExtractor()
+    return try {
+      x.setDataSource(ctx, Uri.parse(uri), null)
+      val i = (0 until x.trackCount).first { x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+      x.selectTrack(i)
+      // Se miden los primeros: el dato del archivo a veces falta o no es cierto.
+      val times = mutableListOf<Long>()
+      while (times.size < 60 && x.sampleTime >= 0) { times += x.sampleTime; if (!x.advance()) break }
+      val span = (times.maxOrNull() ?: 0L) - (times.minOrNull() ?: 0L)
+      if (span > 0) (times.size - 1) * 1e6 / span else 0.0
+    } catch (_: Exception) { 0.0 } finally { x.release() }
+  }
+
+  /**
+   * Cambia la velocidad. Al acelerar sobran fotogramas (30 fps a 3x son 90, y otra vez a 3x, 270): los celulares
+   * no pueden con tantos y el video se ve lento o trabado. Se dejan 30 o 60 por segundo, como el original.
+   */
+  private fun speedEffects(uri: String, speed: Double): List<Effect> = buildList {
+    if (speed == 1.0) return@buildList
+    add(SpeedChangeEffect(speed.toFloat()))
+    if (speed < 1.0) return@buildList
+    val fps = frameRate(uri)
+    if (fps * speed > 61) add(FrameDropEffect.createDefaultFrameDropEffect(if (fps < 50) 30f else 60f))
+  }
+
   private fun layersOverlay(layers: List<LayerData>, w: Int, h: Int): BitmapOverlay {
     fun bitmap() = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
     if (layers.none { it.timed || it.anim.isNotEmpty() }) {
@@ -345,9 +373,9 @@ class GhostModule : Module() {
     // Lo que va encima de todo (también de otros videos, imágenes y huecos).
     val top = mutableListOf<Effect>()
     var frame = Pair(2, 2)
-    if (o.speed != 1.0) video += SpeedChangeEffect(o.speed.toFloat())
-
     val image = o.imageDurationMs > 0
+    if (!o.audioOnly && !image) video += speedEffects(o.uri, o.speed)
+
     if (!o.audioOnly) {
       val info = if (image) {
         val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -475,7 +503,7 @@ class GhostModule : Module() {
           val fx = when {
             o.audioOnly -> emptyList()
             c.kind == "video" -> buildList<Effect> {
-              if (o.speed != 1.0) add(SpeedChangeEffect(o.speed.toFloat()))
+              addAll(speedEffects(c.uri, o.speed))
               add(fit)
               addAll(top)
             }

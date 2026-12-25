@@ -20,11 +20,11 @@ import {
   AudioClip, audioLen, audiosForExport, carry, Clip, clipAt, clipsForExport, closeGaps, cutNear, cutsOf, dropAt, IMAGE_MS, insertClip, isStill, len, limit,
   MIN_PART, moveClip, newId, removeClip, splitAudio, splitClips, startOf, total,
 } from '../timeline';
-import { useExporter } from '../useExporter';
+import { OpenResult, useExporter } from '../useExporter';
 
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 };
 const isFull = (c: CropRect) => c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999;
-const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5, 10, 20];
 const VOLUMES = [0, 0.5, 1, 1.5, 2, 3];
 const ZOOMS = [1, 0.85, 0.7, 0.5];
 const BGS = [
@@ -271,7 +271,7 @@ function Preview(p: PreviewProps) {
   );
 }
 
-export default function VideoEditor({ project, onBack }: { project: Project; onBack: () => void }) {
+export default function VideoEditor({ project, onBack, onOpenResult }: { project: Project; onBack: () => void; onOpenResult: OpenResult }) {
   // La copia propia del archivo llega un poco después: aquí se sigue con el que se abrió.
   const [file] = useState(project.file);
   const [e] = useState(() => closeGaps(project.edits));
@@ -357,7 +357,7 @@ export default function VideoEditor({ project, onBack }: { project: Project; onB
   const startRef = useRef(0);
   startRef.current = clips.find((x) => x.kind === 'main')?.s ?? 0;
   useEffect(() => () => void refreshThumb(project.id, startRef.current), []);
-  const exporter = useExporter();
+  const exporter = useExporter(onOpenResult);
 
   // Datos reales del archivo (tamaño ya girado según los metadatos).
   useEffect(() => {

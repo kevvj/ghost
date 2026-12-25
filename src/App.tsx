@@ -28,6 +28,7 @@ export default function App() {
   const share = useIncomingShare();
   // Todo lo que se abre queda como proyecto reciente.
   const open = async (kind: Kind, file: Picked) => setScreen({ name: kind, project: await createProject(kind, file) });
+  const openResult = (kind: Kind, uri: string) => open(kind, { uri, name: 'resultado' });
   const reopen = (p: Project) => setScreen({ name: p.kind, project: p });
 
   // Las actualizaciones se bajan por detrás mientras se usa (al entrar, al volver y con cada toque en el
@@ -127,9 +128,9 @@ export default function App() {
             onOpen={(kind, uri) => open(kind, { uri, name: 'link' })}
           />
         )}
-        {screen.name === 'video' && <VideoEditor key={screen.project.id} project={screen.project} onBack={home} />}
+        {screen.name === 'video' && <VideoEditor key={screen.project.id} project={screen.project} onBack={home} onOpenResult={openResult} />}
         {screen.name === 'image' && <ImageEditor key={screen.project.id} project={screen.project} onBack={home} />}
-        {screen.name === 'audio' && <AudioEditor key={screen.project.id} project={screen.project} onBack={home} />}
+        {screen.name === 'audio' && <AudioEditor key={screen.project.id} project={screen.project} onBack={home} onOpenResult={openResult} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );

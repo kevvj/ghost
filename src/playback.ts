@@ -7,6 +7,8 @@ type State = { clips: Clip[]; audios: AudioClip[]; speed: number; volume: number
 
 /** Los archivos a veces duran menos de lo que dicen: al final se salta un poco antes. */
 const TAIL = 40;
+/** Con sonido, Android no pasa de 8x: más rápido, la vista previa va muda (al exportar sí suena). */
+const MAX_SOUND = 8;
 
 /**
  * Reproduce la línea de tiempo: salta entre las piezas del video, otros videos e imágenes,
@@ -29,6 +31,8 @@ export class Playback {
   private primer: ReturnType<typeof setTimeout> | undefined;
   private views: { uri: string; p: VideoPlayer }[] = [];
   private retried = false;
+  /** Sin pista de sonido por ir muy rápido. */
+  private silent = new Set<VideoPlayer>();
   private gains = new Map<VideoPlayer, number>();
   private subs = new Map<VideoPlayer, { remove(): void }[]>();
   private sounds = new Map<string, { p: AudioPlayer; uri: string; on: boolean; checked: number; want: number; /** Lo que tarda en arrancar tras un salto. */ lead: number; /** Ya espera en este punto. */ waits: number }>();
@@ -63,9 +67,10 @@ export class Playback {
     this.pools.set(uri, [...(this.pools.get(uri) ?? []), p]);
     this.views = [...this.views, { uri, p }];
     p.timeUpdateEventInterval = 0.1;
-    p.playbackRate = this.st.speed;
+    this.pace(p);
     p.audioMixingMode = this.mixing();
     this.subs.set(p, [
+      p.addListener('sourceLoad', () => this.pace(p)),
       p.addListener('timeUpdate', ({ currentTime }) => {
         if (this.act !== p || !this.playing || this.peeking) return;
         const c = this.st.clips[this.cur];
@@ -80,6 +85,18 @@ export class Playback {
         if (this.act === p && this.playing && c && this.mark.src > c.e - 700) this.go(this.cur + 1);
       }),
     ]);
+  }
+
+  private pace(p: VideoPlayer) {
+    const { speed } = this.st;
+    if (speed > MAX_SOUND) {
+      p.audioTrack = null; // antes de la velocidad: con la pista puesta la baja a 8x
+      this.silent.add(p);
+      p.playbackRate = speed;
+      return;
+    }
+    p.playbackRate = speed;
+    if (this.silent.delete(p) && p.availableAudioTracks[0]) p.audioTrack = p.availableAudioTracks[0];
   }
 
   /** Con audios añadidos, el video no compite por el sonido: si no, uno pausa al otro. */
@@ -137,7 +154,7 @@ export class Playback {
     this.st = next;
     this.prepare(next.clips);
     for (const { p } of this.views) {
-      if (old.speed !== next.speed) p.playbackRate = next.speed;
+      if (old.speed !== next.speed) this.pace(p);
       if (p.audioMixingMode !== this.mixing()) p.audioMixingMode = this.mixing();
     }
     const all = total(next.clips);
@@ -193,6 +210,7 @@ export class Playback {
       this.subs.get(p)?.forEach((s) => s.remove());
       this.subs.delete(p);
       this.gains.delete(p);
+      this.silent.delete(p);
     }
     this.tell();
     setTimeout(() => extra.forEach(({ p }) => p.release()), 100); // cuando ya no hay vista usándolos
@@ -328,7 +346,7 @@ export class Playback {
         jump = true;
       }
       // Si el video se detiene a cargar, el audio lo espera.
-      const inside = this.playing && !this.stalled(900) && this.t >= a.at && this.t < a.at + audioLen(a, speed, all);
+      const inside = this.playing && !(a.own && speed > MAX_SOUND) && !this.stalled(900) && this.t >= a.at && this.t < a.at + audioLen(a, speed, all);
       if (!inside) {
         if (x.on) x.p.pause();
         x.on = false;

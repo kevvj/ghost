@@ -6,8 +6,11 @@ import { Btn, ProgressModal } from './components/ui';
 import { saveToGallery, share } from './media';
 import { C } from './theme';
 
+/** Abre un resultado como proyecto nuevo, sin nada de lo que ya se le aplicó. */
+export type OpenResult = (kind: 'video' | 'audio', uri: string) => void;
+
 /** Exporta con el módulo nativo, guarda en la galería y muestra el resultado. */
-export function useExporter() {
+export function useExporter(onOpenResult?: OpenResult) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [done, setDone] = useState<string | null>(null);
@@ -70,6 +73,16 @@ export function useExporter() {
               <Btn label="Compartir" icon="share" onPress={() => done && share(done)} />
               <Btn primary label="Listo" onPress={() => setDone(null)} />
             </View>
+            {onOpenResult && (
+              <Btn
+                label="Seguir editando el resultado"
+                onPress={() => {
+                  if (!done) return;
+                  setDone(null);
+                  onOpenResult(/\.m4a$/i.test(done) ? 'audio' : 'video', done);
+                }}
+              />
+            )}
           </View>
         </View>
       </Modal>

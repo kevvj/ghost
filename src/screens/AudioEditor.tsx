@@ -8,12 +8,12 @@ import { Btn, Chip, Chips, Header, s as ui } from '../components/ui';
 import { outPath } from '../media';
 import { Project, saveEdits } from '../projects';
 import { C } from '../theme';
-import { useExporter } from '../useExporter';
+import { OpenResult, useExporter } from '../useExporter';
 
 const VOLUMES = [0.5, 1, 1.5, 2, 3];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function AudioEditor({ project, onBack }: { project: Project; onBack: () => void }) {
+export default function AudioEditor({ project, onBack, onOpenResult }: { project: Project; onBack: () => void; onOpenResult: OpenResult }) {
   const file = project.file;
   const e = project.edits;
   const player = useAudioPlayer(file.uri, { updateInterval: 100 });
@@ -28,7 +28,7 @@ export default function AudioEditor({ project, onBack }: { project: Project; onB
     const t = setTimeout(() => saveEdits(project.id, { start, end, volume, speed }), 400);
     return () => clearTimeout(t);
   }, [start, end, volume, speed]);
-  const exporter = useExporter();
+  const exporter = useExporter(onOpenResult);
 
   useEffect(() => {
     Ghost?.getInfo(file.uri).then((i) => { setDur(i.durationMs); setEnd((x) => x || i.durationMs); }).catch(() => {});
