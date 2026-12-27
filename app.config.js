@@ -1,7 +1,8 @@
 // Valores que inyecta GitHub Actions al compilar. En local quedan los de por defecto.
 const apkVersion = Number(process.env.APK_VERSION || 1);
 
-// Logo: 'original' (fantasma blanco sobre negro) o 'invertido' (negro sobre blanco, a prueba).
+// Ícono de la app: 'invertido' (fantasma negro sobre blanco, el oficial) u 'original' (blanco sobre negro).
+// Solo el ícono de fuera: dentro de la app y al cargar va siempre el original.
 const logo = 'invertido';
 const arte = logo === 'invertido' ? './assets/invertido' : './assets';
 const fondo = logo === 'invertido' ? '#FFFFFF' : '#000000';
@@ -29,7 +30,7 @@ module.exports = {
       predictiveBackGestureEnabled: false,
     },
     plugins: [
-      ['expo-splash-screen', { image: `${arte}/splash-icon.png`, imageWidth: 160, backgroundColor: '#000000' }],
+      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#000000' }],
       ['expo-build-properties', { android: { enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true } }],
       'expo-video',
       ['expo-audio', { microphonePermission: false }],
@@ -40,7 +41,6 @@ module.exports = {
       './plugins/withReleaseSigning',
     ],
     extra: {
-      logo,
       updateRepo: process.env.GITHUB_REPOSITORY || '',
       runtime: process.env.RUNTIME || 'dev',
       apkVersion,
