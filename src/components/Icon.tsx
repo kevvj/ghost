@@ -1,4 +1,5 @@
-import Svg, { Path, Polygon } from 'react-native-svg';
+import Constants from 'expo-constants';
+import Svg, { Path, Polygon, Rect } from 'react-native-svg';
 
 // Fantasma con un play recortado: el nombre + lo que hace la app.
 const GHOST =
@@ -57,7 +58,18 @@ export function Icon({ name, size = 22, color = '#fff' }: { name: keyof typeof p
   );
 }
 
+// Viene de app.config.js: así el logo de dentro siempre es igual al ícono instalado.
+const INVERTIDO = Constants.expoConfig?.extra?.logo === 'invertido';
+
 export function Logo({ size = 96 }: { size?: number }) {
+  if (INVERTIDO) {
+    return (
+      <Svg width={size} height={size} viewBox="112 159 800 800">
+        <Rect x={112} y={159} width={800} height={800} rx={180} fill="#fff" />
+        <Path fill="#000" fillRule="evenodd" d={GHOST} />
+      </Svg>
+    );
+  }
   return (
     <Svg width={size} height={size} viewBox="182 245 660 660">
       <Path fill="#fff" fillRule="evenodd" d={GHOST} />

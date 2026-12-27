@@ -1,22 +1,27 @@
 // Valores que inyecta GitHub Actions al compilar. En local quedan los de por defecto.
 const apkVersion = Number(process.env.APK_VERSION || 1);
 
+// Logo: 'original' (fantasma blanco sobre negro) o 'invertido' (negro sobre blanco, a prueba).
+const logo = 'invertido';
+const arte = logo === 'invertido' ? './assets/invertido' : './assets';
+const fondo = logo === 'invertido' ? '#FFFFFF' : '#000000';
+
 module.exports = {
   expo: {
     name: 'Ghost',
     slug: 'ghost',
     version: process.env.APP_VERSION || require('./package.json').version,
     orientation: 'portrait',
-    icon: './assets/icon.png',
+    icon: `${arte}/icon.png`,
     userInterfaceStyle: 'dark',
     backgroundColor: '#000000',
     android: {
       package: 'app.ghost.editor',
       versionCode: apkVersion,
       adaptiveIcon: {
-        backgroundColor: '#000000',
-        foregroundImage: './assets/android-icon-foreground.png',
-        backgroundImage: './assets/android-icon-background.png',
+        backgroundColor: fondo,
+        foregroundImage: `${arte}/android-icon-foreground.png`,
+        backgroundImage: `${arte}/android-icon-background.png`,
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       permissions: ['android.permission.REQUEST_INSTALL_PACKAGES'],
@@ -24,7 +29,7 @@ module.exports = {
       predictiveBackGestureEnabled: false,
     },
     plugins: [
-      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#000000' }],
+      ['expo-splash-screen', { image: `${arte}/splash-icon.png`, imageWidth: 160, backgroundColor: '#000000' }],
       ['expo-build-properties', { android: { enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true } }],
       'expo-video',
       ['expo-audio', { microphonePermission: false }],
@@ -35,6 +40,7 @@ module.exports = {
       './plugins/withReleaseSigning',
     ],
     extra: {
+      logo,
       updateRepo: process.env.GITHUB_REPOSITORY || '',
       runtime: process.env.RUNTIME || 'dev',
       apkVersion,
