@@ -2,7 +2,9 @@
 // Coordenadas en "unidades de lienzo": el ancho del lienzo mide 1000 (el alto, lo que corresponda).
 // Así lo mismo se dibuja igual en la vista previa (SVG) y al exportar (Canvas nativo).
 
-export type LayerKind = 'text' | 'rect' | 'round' | 'circle' | 'arrow' | 'arrowThin' | 'arrowBoth' | 'line' | 'tri' | 'star' | 'heart' | 'image';
+import { drawPasses, Stroke } from './draw';
+
+export type LayerKind = 'text' | 'rect' | 'round' | 'circle' | 'arrow' | 'arrowThin' | 'arrowBoth' | 'line' | 'tri' | 'star' | 'heart' | 'image' | 'draw';
 
 export type Layer = {
   id: string;
@@ -23,6 +25,10 @@ export type Layer = {
   anim?: Anim;
   /** Solo image: el archivo. */
   uri?: string;
+  /** Solo draw: los trazos, y el tamaño (ancho y alto) con que se hicieron. */
+  strokes?: Stroke[];
+  bw?: number;
+  bh?: number;
   /** Solo video: cuándo aparece y cuánto dura, en ms de la línea de tiempo. Sin esto se ve siempre. */
   at?: number;
   len?: number;
@@ -204,7 +210,17 @@ export function fitPlace(contentAspect: number, frameAspect: number, zoom = 1, c
 
 /** Lo que recibe el módulo nativo para dibujar las capas. */
 export function layersForExport(layers: Layer[], speed = 1) {
-  return layers.map((l) => ({
+  return layers.flatMap((l) => {
+    const base = nativeLayer(l, speed);
+    if (l.kind !== 'draw') return [base];
+    // Un dibujo va como varias figuras de solo trazo con el mismo centro. Android: #AARRGGBB.
+    const hex = (a: number) => Math.round(a * 255).toString(16).padStart(2, '0');
+    return drawPasses(l).map((x) => ({ ...base, path: x.d, color: `#${hex(x.alpha)}${x.color.slice(1)}`, sw: x.sw }));
+  });
+}
+
+function nativeLayer(l: Layer, speed: number) {
+  return {
     kind: l.kind,
     cx: l.cx,
     cy: l.cy,
@@ -222,5 +238,5 @@ export function layersForExport(layers: Layer[], speed = 1) {
     bg: l.bg ?? '',
     w: l.w,
     anim: l.anim ?? '',
-  }));
+  };
 }

@@ -70,7 +70,7 @@ export default function LayerPanel(p: Props) {
 
       {sel ? (
         <>
-          {sel.kind !== 'image' && <Swatches value={sel.color} onPick={(color) => update({ ...sel, color })} />}
+          {sel.kind !== 'image' && sel.kind !== 'draw' && <Swatches value={sel.color} onPick={(color) => update({ ...sel, color })} />}
           {sel.kind === 'text' ? (
             <View style={st.row}>
               <Btn label="Editar texto" onPress={() => openText(sel)} />
@@ -79,13 +79,13 @@ export default function LayerPanel(p: Props) {
             </View>
           ) : (
             <Chips>
-              {sel.kind !== 'image' && !STROKE_ONLY.includes(sel.kind) && (
+              {sel.kind !== 'image' && sel.kind !== 'draw' && !STROKE_ONLY.includes(sel.kind) && (
                 <>
                   <Chip label="Relleno" active={sel.fill} onPress={() => update({ ...sel, fill: true })} />
                   <Chip label="Contorno" active={!sel.fill} onPress={() => update({ ...sel, fill: false })} />
                 </>
               )}
-              {sel.kind !== 'image' && !isFilled(sel) &&
+              {sel.kind !== 'image' && sel.kind !== 'draw' && !isFilled(sel) &&
                 WEIGHTS.map((w) => <Chip key={w.v} label={w.label} active={(sel.sw ?? 12) === w.v} onPress={() => update({ ...sel, sw: w.v })} />)}
               <Chip label="Duplicar" onPress={() => { const c = { ...sel, id: sel.id + 'c' + Date.now().toString(36), cx: sel.cx + 40, cy: sel.cy + 40 }; p.onLayers([...p.layers, c]); p.onSelect(c.id); }} />
               <Chip label="Borrar" onPress={() => { p.onLayers(p.layers.filter((x) => x.id !== sel.id)); p.onSelect(null); }} />

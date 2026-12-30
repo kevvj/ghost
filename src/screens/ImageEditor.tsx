@@ -4,10 +4,14 @@ import { Alert, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-na
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Checker, Placer } from '../components/Frame';
+import DrawPad from '../components/DrawPad';
+import DrawPanel from '../components/DrawPanel';
 import { Icon } from '../components/Icon';
 import LayerCanvas from '../components/LayerCanvas';
 import LayerPanel from '../components/LayerPanel';
 import { Btn, Chip, Chips, Header, Tabs } from '../components/ui';
+import { Brush, DEFAULT_BRUSH } from '../draw';
+import { useHistorial } from '../historial';
 import { ANIM_LOOP_S, fitPlace, FULL_PLACE, imageLayer, Layer, layersForExport, Place } from '../layers';
 import { normalizeImage, outPath, pickImage } from '../media';
 import { addAsset, Project, saveEdits } from '../projects';
@@ -31,6 +35,7 @@ const BGS = [
 const TABS = [
   { key: 'crop', label: 'Encuadre', icon: 'crop' },
   { key: 'add', label: 'Añadir', icon: 'text' },
+  { key: 'draw', label: 'Dibujar', icon: 'brush' },
   { key: 'rotate', label: 'Girar', icon: 'rotate' },
   { key: 'size', label: 'Tamaño', icon: 'hd' },
 ];
@@ -48,6 +53,9 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
   const [bg, setBg] = useState<string>(e.bg ?? '');
   const [layers, setLayers] = useState<Layer[]>(e.layers ?? []);
   const [selected, setSelected] = useState<string | null>(null);
+  const [brush, setBrush] = useState<Brush>(DEFAULT_BRUSH);
+  // Deshacer y rehacer lo que va encima de la foto (botones en Dibujar).
+  const history = useHistorial(project.id, layers, setLayers, true);
   const [cropEditing, setCropEditing] = useState(isFull(e.crop ?? FULL) && !e.canvas);
   const [applied, setApplied] = useState(false);
   const [rotation, setRotation] = useState<number>(e.rotation ?? 0);
@@ -223,7 +231,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
     });
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} {...history.touch}>
       <Header title="Foto" onBack={onBack} right={<Btn primary label="Guardar" onPress={save} />} />
       <Pressable style={st.stage} onPress={() => setSelected(null)} onLayout={(ev) => setBox({ w: ev.nativeEvent.layout.width - 24, h: ev.nativeEvent.layout.height - 24 })}>
         {k > 0 && (
@@ -266,6 +274,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
                 onDelete={(id) => { setLayers((ls) => ls.filter((x) => x.id !== id)); setSelected(null); }}
               />
             )}
+            {tab === 'draw' && <DrawPad width={fwd} height={fhd} brush={brush} layers={layers} onLayers={setLayers} />}
           </View>
         )}
         {applied && (
@@ -324,6 +333,7 @@ export default function ImageEditor({ project, onBack }: { project: Project; onB
             </View>
           ))}
         {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} animations onImage={addImage} />}
+        {tab === 'draw' && <DrawPanel brush={brush} onBrush={setBrush} layers={layers} onLayers={setLayers} history={history} />}
         {tab === 'rotate' && (
           <View style={st.row}>
             <Btn

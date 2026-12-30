@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GestureResponderEvent, Image, PanResponder, PanResponderGestureState, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { drawingAt, drawPasses } from '../draw';
 import { animAt, isFilled, Layer, shapePath, SW } from '../layers';
 import { Icon } from './Icon';
 
@@ -51,8 +52,31 @@ export default function LayerCanvas(p: Props) {
     return () => cancelAnimationFrame(id);
   }, [animated, timed]);
   const visible = (l: Layer) => !timed || l.at === undefined || l.len === undefined || l.id === p.selected || (ms >= l.at && ms < l.at + l.len);
+  // Un dibujo no tapa lo que tiene debajo: solo se elige tocando un trazo.
+  const touched = useRef<string | null>(null);
+  const overDrawing = (e: GestureResponderEvent) => {
+    const box = root.current?.getBoundingClientRect?.();
+    if (!p.interactive || !box) return false;
+    const pt = { x: (e.nativeEvent.pageX - box.left) / k, y: (e.nativeEvent.pageY - box.top) / k };
+    const sel = p.layers.find((l) => l.id === p.selected);
+    if (sel) {
+      // Sobre lo elegido (y sus agarraderas) manda lo elegido.
+      const text = sel.text?.split('\n') ?? [];
+      const w = sel.kind === 'text' ? Math.max(...text.map((x) => x.length)) * (sel.size ?? 80) * 0.7 : sel.w;
+      const h = sel.kind === 'text' ? text.length * (sel.size ?? 80) * 1.5 : sel.h;
+      if (Math.hypot(pt.x - sel.cx, pt.y - sel.cy) < Math.hypot(w, h) / 2 + 44 / k) return false;
+    }
+    touched.current = drawingAt(p.layers.filter(visible), pt, 14 / k)?.id ?? null;
+    return !!touched.current;
+  };
   return (
-    <View ref={root} pointerEvents={p.interactive ? 'box-none' : 'none'} style={{ position: 'absolute', left: 0, top: 0, width: p.width, height: p.height }}>
+    <View
+      ref={root}
+      onStartShouldSetResponderCapture={overDrawing}
+      onResponderRelease={() => p.onSelect(touched.current)}
+      pointerEvents={p.interactive ? 'box-none' : 'none'}
+      style={{ position: 'absolute', left: 0, top: 0, width: p.width, height: p.height }}
+    >
       {p.interactive && <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={() => p.onSelect(null)} />}
       {p.layers.filter(visible).map((l) => (
         <LayerItem
@@ -180,7 +204,7 @@ function LayerItem(props: ItemProps) {
 
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents={l.kind === 'draw' && !props.selected ? 'none' : 'box-none'}
       style={{
         position: 'absolute',
         left: l.cx * k - BIG / 2,
@@ -228,22 +252,27 @@ function LayerItem(props: ItemProps) {
 }
 
 function ShapeSvg({ layer: l, k, bw, bh }: { layer: Layer; k: number; bw: number; bh: number }) {
+  const strokes = useMemo(() => (l.kind === 'draw' ? drawPasses(l) : null), [l]);
   // Margen para que el trazo no se corte.
   const sw = l.sw ?? SW;
-  const pu = sw;
+  const pu = strokes ? strokes.reduce((m, x) => Math.max(m, x.sw), 0) : sw;
   const vw = bw / k + 2 * pu;
   const vh = bh / k + 2 * pu;
   const filled = isFilled(l);
   return (
     <Svg width={bw + 2 * pu * k} height={bh + 2 * pu * k} viewBox={`${-vw / 2} ${-vh / 2} ${vw} ${vh}`} style={{ position: 'absolute', left: -pu * k, top: -pu * k }}>
-      <Path
-        d={shapePath(l)}
-        fill={filled ? l.color : 'none'}
-        stroke={filled ? 'none' : l.color}
-        strokeWidth={sw}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      {strokes ? (
+        strokes.map((x, i) => <Path key={i} d={x.d} fill="none" stroke={x.color} strokeOpacity={x.alpha} strokeWidth={x.sw} strokeLinecap="round" strokeLinejoin="round" />)
+      ) : (
+        <Path
+          d={shapePath(l)}
+          fill={filled ? l.color : 'none'}
+          stroke={filled ? 'none' : l.color}
+          strokeWidth={sw}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
     </Svg>
   );
 }

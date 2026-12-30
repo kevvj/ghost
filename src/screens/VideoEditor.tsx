@@ -5,9 +5,12 @@ import { ActivityIndicator, Alert, AppState, Image, Modal, Pressable, StyleSheet
 import { CropRect, Ghost } from '../../modules/ghost-native/src';
 import CropBox, { CROP_MARGIN, fitRect } from '../components/CropBox';
 import { Placer } from '../components/Frame';
+import DrawPad from '../components/DrawPad';
+import DrawPanel from '../components/DrawPanel';
 import { Icon } from '../components/Icon';
 import LayerCanvas from '../components/LayerCanvas';
 import LayerPanel from '../components/LayerPanel';
+import { Brush, DEFAULT_BRUSH } from '../draw';
 import { fitPlace, FULL_PLACE, imageLayer, Layer, layersForExport, Place } from '../layers';
 import Timeline, { Sel } from '../components/Timeline';
 import { Btn, Chip, Chips, Header, s as ui, Tabs } from '../components/ui';
@@ -41,6 +44,7 @@ const TABS = [
   { key: 'trim', label: 'Cortar', icon: 'trim' },
   { key: 'crop', label: 'Encuadre', icon: 'crop' },
   { key: 'add', label: 'Añadir', icon: 'text' },
+  { key: 'draw', label: 'Dibujar', icon: 'brush' },
   { key: 'rotate', label: 'Girar', icon: 'rotate' },
   { key: 'speed', label: 'Velocidad', icon: 'speed' },
   { key: 'audio', label: 'Audio', icon: 'volume' },
@@ -320,6 +324,7 @@ export default function VideoEditor({ project, onBack, onOpenResult }: { project
   const [place, setPlace] = useState<Place | null>(e.place ?? null);
   const [bg, setBg] = useState<string>(e.bg ?? '#000000');
   const [layers, setLayers] = useState<Layer[]>(e.layers ?? []);
+  const [brush, setBrush] = useState<Brush>(DEFAULT_BRUSH);
   const selected = sel?.type === 'layer' ? sel.id : null;
   const setSelected = (id: string | null) => setSel(id ? { type: 'layer', id } : null);
 
@@ -727,6 +732,7 @@ export default function VideoEditor({ project, onBack, onOpenResult }: { project
               clock={animClock}
               time={engine.getT}
             />
+            {tab === 'draw' && <DrawPad width={g.fwd} height={g.fhd} brush={brush} layers={layers} onLayers={setLayers} time={engine.getT} />}
           </Preview>
         )}
         {applied && (
@@ -820,6 +826,8 @@ export default function VideoEditor({ project, onBack, onOpenResult }: { project
           ))}
 
         {tab === 'add' && <LayerPanel layers={layers} selected={selected} frameH={(1000 * fh) / fw} onLayers={setLayers} onSelect={setSelected} onImage={() => addOverlay(true)} animations />}
+
+        {tab === 'draw' && <DrawPanel brush={brush} onBrush={setBrush} layers={layers} onLayers={setLayers} />}
 
         {tab === 'rotate' && (
           <View style={st.row}>

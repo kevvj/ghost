@@ -54,7 +54,7 @@ export function Tabs({ tabs, value, onChange }: { tabs: Tab[]; value: string; on
         return (
           <Pressable key={t.key} onPress={() => onChange(t.key)} style={s.tab}>
             <Icon name={t.icon} size={22} color={on ? C.accent : C.dim} />
-            <Text style={[s.tabText, on && { color: C.accent }]}>{t.label}</Text>
+            <Text numberOfLines={1} style={[s.tabText, tabs.length > 6 && { fontSize: 10 }, on && { color: C.accent }]}>{t.label}</Text>
           </Pressable>
         );
       })}

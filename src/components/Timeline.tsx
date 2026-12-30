@@ -36,7 +36,7 @@ type Item = { type: 'audio' | 'layer'; id: string; at: number; len: number; labe
 type Lift = { type: 'clip' | 'audio' | 'layer'; id: string; at0: number; scroll0: number; x0: number; x: number; at: number; drop: number | null };
 type Trim = { id: string; side: 'start' | 'end'; d: number };
 
-const LAYER_NAMES: Record<string, string> = { image: 'Imagen', text: 'Texto' };
+const LAYER_NAMES: Record<string, string> = { image: 'Imagen', text: 'Texto', draw: 'Dibujo' };
 
 /** Reparte los elementos en filas para que no se encimen. */
 function rows(items: Item[]) {
@@ -65,7 +65,7 @@ export default function Timeline(p: Props) {
   const items: Item[] = [
     ...p.layers.map((l): Item => ({
       type: 'layer', id: l.id, at: l.at ?? 0, len: l.len ?? all, min: -Infinity, max: Infinity,
-      label: l.text ?? LAYER_NAMES[l.kind] ?? 'Figura', icon: l.kind === 'image' ? 'image' : l.kind === 'text' ? 'text' : 'layers',
+      label: l.text ?? LAYER_NAMES[l.kind] ?? 'Figura', icon: l.kind === 'image' ? 'image' : l.kind === 'text' ? 'text' : l.kind === 'draw' ? 'brush' : 'layers',
     })),
     ...p.audios.map((a): Item => {
       const rate = audioRate(a, p.speed);
